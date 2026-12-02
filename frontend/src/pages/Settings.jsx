@@ -47,7 +47,17 @@ const THRESHOLD_UI = {
   crowd_threshold: { label: 'Crowd size', step: 1, fmt: (v) => `${v} people`, hint: 'People in one zone before a crowd alert' },
   face_alert_similarity: { label: 'Watchlist face: alert threshold', step: 0.01, fmt: (v) => `${Math.round(v * 100)}%`, hint: 'At or above: critical “Possible match” alert. Higher = fewer false alarms' },
   face_possible_similarity: { label: 'Watchlist face: possible-match threshold', step: 0.01, fmt: (v) => `${Math.round(v * 100)}%`, hint: 'From here up to the alert threshold: lower-severity alert. Below: nothing is kept' },
+  associate_suspicious_seconds: { label: 'Meeting a watchlisted person: suspicious after', step: 15, fmt: (v) => minSec(v), hint: 'Someone standing next to a watchlisted or armed person this long gets a “Suspicious contact” alert. Default 2 min' },
+  associate_criminal_seconds: { label: 'Meeting a watchlisted person: criminal associate after', step: 15, fmt: (v) => minSec(v), hint: 'This long: critical “Criminal associate” alert (operator verifies), captured and followed on other cameras. Default 5 min' },
 }
+
+function minSec(v) {
+  const m = Math.floor(v / 60); const s = Math.round(v % 60)
+  return m ? `${m} min${s ? ` ${s}s` : ''}` : `${s}s`
+}
+
+// Thresholds that must stay in order (the server refuses the change otherwise): [lower, higher].
+const ORDERED = [['associate_suspicious_seconds', 'associate_criminal_seconds']]
 
 const ROLES = [
   { id: 'admin', label: 'Super admin', desc: 'Everything, including users, thresholds and backups.' },
@@ -234,9 +244,12 @@ function ThresholdsSection({ ctx, drafts, setDrafts, values, setValues }) {
     return next
   })
 
+  const crossed = specs ? ORDERED.filter(([lo, hi]) => (drafts[lo] ?? values[lo] ?? specs[lo]?.default) >= (drafts[hi] ?? values[hi] ?? specs[hi]?.default)) : []
+
   return (
     <Card title="Live thresholds" sub={canEdit ? 'Applied to every camera; every change is audit-logged' : t('settings.readonly')}>
       {error && <ErrorState compact message={error} onRetry={load} />}
+      {crossed.length > 0 && <div className="login-error" role="alert">{crossed.map(([lo, hi]) => `“${THRESHOLD_UI[lo].label}” must be shorter than “${THRESHOLD_UI[hi].label}”.`).join(' ')}</div>}
       {!error && !specs && <div style={{ display: 'grid', gap: 18 }}>{[0, 1, 2].map((i) => <Skeleton key={i} h={34} />)}</div>}
       {specs && Object.keys(THRESHOLD_UI).filter((k) => specs[k]).map((k) => {
         const ui = THRESHOLD_UI[k]
@@ -392,8 +405,15 @@ export function Settings({ ctx }) {
 
   const save = async () => {
     setSaving(true)
-    const entries = Object.entries(drafts)
-    const results = await Promise.allSettled(entries.map(([k, v]) => saveConfigThreshold(k, v)))
+    // One at a time, raised upper bounds first and lowered ones last, so an ordered pair
+    // (suspicious < criminal) never passes through an invalid state on the server.
+    const upper = new Set(ORDERED.map(([, hi]) => hi))
+    const rank = ([k, v]) => (upper.has(k) ? (v > (values[k] ?? v) ? -1 : 1) : 0)
+    const entries = Object.entries(drafts).sort((a, b) => rank(a) - rank(b))
+    const results = []
+    for (const [k, v] of entries) {
+      try { results.push({ status: 'fulfilled', value: await saveConfigThreshold(k, v) }) } catch (e) { results.push({ status: 'rejected', reason: e }) }
+    }
     const ok = entries.filter((_, i) => results[i].status === 'fulfilled')
     const failed = results.filter((r) => r.status === 'rejected')
     setValues((prev) => ({ ...prev, ...Object.fromEntries(ok) }))

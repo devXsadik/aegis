@@ -279,6 +279,10 @@ def render_full_hud(frame, ctx: FrameContext, start_time: float,
             color, status = (0, 0, 255), "WATCHLIST MATCH"
         elif track_id in ctx.confirmed_weapons:
             color, status = (0, 0, 255), "Weapon (confirmed)"
+        elif track_id in getattr(ctx, "associates", {}):
+            contact = ctx.associates[track_id]
+            color = (0, 0, 255) if contact["level"] >= 2 else (0, 165, 255)
+            status = f"{'Associate' if contact['level'] >= 2 else 'Met'} {contact['subject']} {int(contact['seconds']) // 60}m"
         elif is_suspicious:
             color, status = (0, 165, 255), "Suspicious"
         else:

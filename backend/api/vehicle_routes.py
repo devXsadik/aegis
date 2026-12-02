@@ -94,7 +94,7 @@ def ingest_vehicle_detection(
         camera_location=body.camera_location,
         track_id=int(body.track_id),
         vehicle_type=(body.vehicle_type or "vehicle")[:20],
-        license_plate=plate[:20] if plate else None,
+        license_plate=plate[:40] if plate else None,
         plate_confidence=conf,
         is_suspicious=bool(body.is_suspicious or (plate and _is_watchlisted(db, plate))),
         evidence_id=body.evidence_id,

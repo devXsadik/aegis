@@ -180,3 +180,21 @@ kbd {
 .leaflet-bar { border: 0 !important; border-radius: 12px !important; overflow: hidden; box-shadow: var(--shadow) !important; }
 .leaflet-bar a { background: var(--surface); color: var(--text); border-bottom-color: var(--border); }
 .leaflet-bar a:hover { background: var(--surface-2); color: var(--text); }
+
+/* Operations map: subjects followed from camera to camera (OpsMap paths layer) */
+/* Stops are outlined squares (order on the path); alert badges are filled circles (counts). */
+.ops-stop { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; background: #fff; color: var(--c); font-weight: 800; font-size: .74rem; border: 3px solid var(--c); box-shadow: 0 1px 6px rgba(0,0,0,.5); }
+.ops-stop--first::after { content: ''; }
+.ops-stop--last { background: var(--c); color: #fff; outline: 2px solid var(--c); outline-offset: 2px; }
+.ops-stop--live { animation: ops-pulse 1.4s ease-out infinite; }
+.ops-arrow { width: 18px; height: 18px; display: grid; place-items: center; color: var(--c); font-size: 14px; line-height: 1; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+.ops-path--live { stroke-dasharray: 12 8; animation: ops-path-flow 1s linear infinite; }
+@keyframes ops-path-flow { to { stroke-dashoffset: -20; } }
+@media (prefers-reduced-motion: reduce) { .ops-stop--live, .ops-path--live { animation: none; } }
+.map-legend .swatch--line { width: 18px; height: 4px; border-radius: 2px; border: 0; cursor: default; }
+.path-stops { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.path-stops li { display: grid; gap: 1px; padding: 4px 0; }
+.path-stops .path-leg { font-size: 11px; color: var(--text-3); padding-left: 10px; border-left: 2px dashed var(--border, #888); margin: 0 0 4px 6px; }
+.path-stops .path-leg--bad { color: var(--warn); border-left-color: var(--warn); }
+.ops-camrow .track-dot { display: inline-block; width: 10px; height: 10px; margin: 0 6px 0 0; vertical-align: middle; }
+.path-stops .link-btn { justify-self: start; text-align: left; padding: 0; }

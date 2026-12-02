@@ -18,6 +18,25 @@ WEAPON_HELD_NOTE = {
     False: " (not in hand: check for a holster, bag or a look-alike object)",
 }
 
+# Weapon model classes (models/weapon_yolo.labels.json) → kind, so the operator reads "firearm"
+# at a glance. Unknown classes are shown as they are.
+WEAPON_KIND = {
+    "pistol": "firearm", "rifle": "firearm", "gun": "firearm", "firearm": "firearm",
+    "ramda": "blade", "chapati": "blade", "churi": "blade", "boti": "blade", "sickle": "blade",
+    "sword": "blade", "axe": "blade", "knife": "blade", "blade": "blade",
+    "rod": "blunt", "blunt": "blunt", "stick": "blunt",
+}
+
+
+def weapon_description(weapon_class: Optional[str]) -> str:
+    """"churi" → "blade (churi)", "pistol" → "FIREARM (pistol)"."""
+    if not weapon_class or weapon_class == "weapon":
+        return ""
+    kind = WEAPON_KIND.get(str(weapon_class).lower())
+    if kind is None or kind == weapon_class:
+        return str(weapon_class)
+    return f"{kind.upper() if kind == 'firearm' else kind} ({weapon_class})"
+
 
 class NotificationHub:
     """Central hub — throttles and dispatches alerts across every defense channel."""
@@ -86,6 +105,7 @@ class NotificationHub:
             camera_lng=camera_lng,
             message=message,
             confidence=confidence,
+            target_key=f"name:{criminal_name}",
         )
 
     def person_tracked(
@@ -126,6 +146,8 @@ class NotificationHub:
             camera_lat=camera_lat,
             camera_lng=camera_lng,
             message=message,
+            target_key=target_key,
+            target_label=label,
         )
 
     def weapon_detected(
@@ -138,12 +160,18 @@ class NotificationHub:
         camera_lng: Optional[float] = None,
         confidence: Optional[float] = None,
         held: Optional[bool] = None,
+        weapon_class: Optional[str] = None,
+        raised: bool = False,
     ) -> None:
         key = f"weapon_{camera_id}"
         if not self._should_fire(key, now):
             return
 
         self._sound_alarm()
+        what = weapon_description(weapon_class)
+        headline = "WEAPON DETECTED" + (f": {what}" if what else "") + WEAPON_HELD_NOTE.get(held, "")
+        if raised:
+            headline += " — RAISED (threatening posture)"
         dispatch_alert(
             alert_type="WEAPON_DETECTED",
             severity="critical",
@@ -153,9 +181,48 @@ class NotificationHub:
             confidence=confidence,
             camera_lat=camera_lat,
             camera_lng=camera_lng,
-            message=self._geo_message(
-                "WEAPON DETECTED" + WEAPON_HELD_NOTE.get(held, ""), camera_location, camera_id, camera_lat, camera_lng,
-            ),
+            message=self._geo_message(headline, camera_location, camera_id, camera_lat, camera_lng),
+            target_key=f"armed:{camera_id}:{track_id}" if track_id is not None and track_id >= 0 else None,
+            target_label="Armed person" + (f" ({weapon_class})" if weapon_class else ""),
+            weapon_class=weapon_class,
+        )
+
+    def associate_contact(
+        self,
+        level: int,
+        description: str,
+        subject_label: str,
+        camera_location: str,
+        camera_id: str,
+        track_id: int,
+        now: float,
+        camera_name: str = "",
+        camera_lat: Optional[float] = None,
+        camera_lng: Optional[float] = None,
+    ) -> None:
+        """Someone stayed next to a red-alert subject (core/analysis/association.py).
+        Level 1: suspicious contact (high). Level 2: criminal associate (critical; operator verifies)."""
+        critical = level >= 2
+        alert_type = "ASSOCIATE_CRIMINAL" if critical else "ASSOCIATE_SUSPICIOUS"
+        if not self._should_fire(f"assoc_{camera_id}_{track_id}_{level}", now):
+            return
+        if critical:
+            self._sound_alarm()
+        headline = ("CRIMINAL ASSOCIATE (unverified): person " if critical else "SUSPICIOUS CONTACT: person ") + description
+        message = self._geo_message(headline, camera_location, camera_id, camera_lat, camera_lng)
+        (logger.critical if critical else logger.warning)(message)
+        dispatch_alert(
+            alert_type=alert_type,
+            severity="critical" if critical else "high",
+            camera_location=camera_location,
+            camera_id=camera_id,
+            track_id=track_id,
+            camera_name=camera_name or camera_location,
+            camera_lat=camera_lat,
+            camera_lng=camera_lng,
+            message=message,
+            target_key=f"assoc:{camera_id}:{track_id}" if critical else None,
+            target_label=f"Associate of {subject_label}",
         )
 
     def fire_smoke_detected(
@@ -246,20 +313,29 @@ class NotificationHub:
         now: float,
         camera_lat: Optional[float] = None,
         camera_lng: Optional[float] = None,
+        match: str = "exact",
+        listed: Optional[str] = None,
+        confidence: Optional[float] = None,
     ) -> None:
         key = f"plate_{camera_id}_{plate_number}"
         if not self._should_fire(key, now):
             return
 
+        if match == "exact":
+            message = f"Watchlisted plate {plate_number} ({vehicle_type}) at {camera_location}"
+        else:
+            message = (f"Possible watchlisted plate: read {plate_number}, listed {listed} — one character "
+                       f"differs (OCR slip or another vehicle; check the snapshot) ({vehicle_type}) at {camera_location}")
         dispatch_alert(
             alert_type="SUSPICIOUS_VEHICLE",
             severity="high",
             camera_location=camera_location,
             camera_id=camera_id,
-            plate_number=plate_number,
+            plate_number=plate_number,           # what was read; the listed plate is in the message
             camera_lat=camera_lat,
             camera_lng=camera_lng,
-            message=f"Watchlisted plate {plate_number} ({vehicle_type}) at {camera_location}",
+            message=message,
+            confidence=confidence,
         )
 
     def anomaly_detected(

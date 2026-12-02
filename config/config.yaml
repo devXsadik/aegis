@@ -117,7 +117,34 @@ weapon:
     chapati: 0.55
   confirm_window: 6                # a weapon alert needs hits in confirm_hits of the last
   confirm_hits: 4                  # confirm_window processed frames (was 3 of 5)
+  # Unheld "weapons" that sit still in one spot (a rod on a wall, a coat on a hook) are remembered
+  # as scene fixtures and stop alerting; a held one always counts (core/analysis/weapon_confirm.py).
+  fixture_still_seconds: 20        # seen in the same spot, not in a hand, this long = fixture
+  fixture_forget_seconds: 600      # fixture not seen for this long is forgotten (moved / light changed)
+  # Pose-guided hand crops (core/detectors/weapon_detector.py): each visible wrist of the last pose
+  # pass is cut out and enlarged, so a blade held at CCTV distance is seen at the size the model
+  # was trained on. Cheap (small crops); needs pose. Off until measured with your model.
+  hand_crops: false
+  hand_crop_size: 320
+  max_hand_crops: 4
+  # Tiled full-frame pass for 1080p+ cameras (2 = 2x2 overlapping tiles): small weapons
+  # keep their pixels even when nobody is detected as a person. 0 = off. ~4x the full-frame cost.
+  tiles: 0
 face_tolerance: 0.45
+
+# --- Meeting a watchlisted person (core/analysis/association.py) ---
+# Someone who stays next to a watchlisted or armed person: after suspicious_seconds a "Suspicious
+# contact" alert (high), after criminal_seconds a "Criminal associate" alert (critical, held for
+# operator review) and the person is captured and followed on other cameras. The two times are
+# admin settings in the dashboard (Settings → Live thresholds): once the pipeline reaches the API,
+# the dashboard's values (2 / 5 min until an admin changes them) replace the ones below.
+association:
+  enabled: true
+  suspicious_seconds: 120
+  criminal_seconds: 300
+  near: 1.0                        # feet within this many body-heights of each other
+  depth_ratio: 1.6                 # sizes differing more than this = different distances from the camera
+  reset_seconds: 90                # apart this long and the count starts again
 
 # --- Recognition ---
 rerecognize_every: 30              # Re-run face recognition every N frames per track
@@ -162,6 +189,12 @@ anpr:
     - "en"
   gpu: false
   plate_conf: 0.35
+  every_n_frames: 3                # OCR a not-yet-confirmed vehicle every Nth frame
+  min_vehicle_px: 80               # narrower vehicles are too far for a readable plate: no OCR
+  max_reads_per_frame: 2           # OCR is the slowest step: nearest vehicles first, then the rest next frames
+# Plates are confirmed when 2 reads agree, or when 3 reads are each within one character of the
+# plate they agree on most (OCR slipping on a different digit each time). A read one character away
+# from a watchlisted plate alerts as "possible" (core/analysis/anpr.py LicensePlateDatabase.match).
 
 # --- Logging ---
 logging:

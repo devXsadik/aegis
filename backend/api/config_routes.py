@@ -25,7 +25,13 @@ THRESHOLD_SPECS = {
     # Watchlist face matching (cosine similarity of ArcFace-family embeddings; higher = stricter)
     "threshold.face_alert_similarity": (0.30, 0.90, 0.50),      # "Possible match" alert, critical
     "threshold.face_possible_similarity": (0.25, 0.80, 0.38),   # weaker: still an alert, lower severity
+    # Time next to a watchlisted / armed person (core/analysis/association.py), seconds
+    "threshold.associate_suspicious_seconds": (30, 1800, 120),  # → "suspicious contact" (high)
+    "threshold.associate_criminal_seconds": (60, 3600, 300),    # → "criminal associate" (critical, verify)
 }
+
+# Pairs that must stay ordered: (lower, higher). Saving one that crosses the other is refused.
+ORDERED = [("threshold.associate_suspicious_seconds", "threshold.associate_criminal_seconds")]
 
 
 def threshold(db, name: str) -> float:
@@ -112,6 +118,13 @@ def upsert_config(
             raise HTTPException(status_code=400, detail="Threshold must be a number")
         if not spec[0] <= val <= spec[1]:
             raise HTTPException(status_code=400, detail=f"{key} must be between {spec[0]} and {spec[1]}")
+        current = {f"threshold.{k}": float(v) for k, v in _effective_thresholds(db).items()}
+        current[key] = val
+        for lo_key, hi_key in ORDERED:
+            if current[lo_key] >= current[hi_key]:
+                raise HTTPException(status_code=400, detail=(
+                    f"{lo_key.replace('threshold.', '')} must be shorter than {hi_key.replace('threshold.', '')}"
+                    f" ({current[lo_key]:g} ≥ {current[hi_key]:g})"))
     entry = db.query(ConfigEntry).filter(ConfigEntry.key == key).first()
     old = entry.value if entry else None
     db.add(AuditLog(

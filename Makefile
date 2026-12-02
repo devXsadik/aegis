@@ -1,4 +1,4 @@
-.PHONY: webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy
+.PHONY: tour tour-reset webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy
 
 setup:
 	./scripts/setup.sh
@@ -28,6 +28,13 @@ frontend:
 
 ingest:
 	python scripts/ingest_watchlist.py
+
+# A small realistic day of data so every feature shows (paths on the map, associates, plates…)
+tour:
+	python scripts/seed_feature_tour.py
+
+tour-reset:
+	python scripts/seed_feature_tour.py --reset
 
 # ---- Docker (full stack: Postgres, Redis, API, AI pipeline, dashboard) ----
 docker-build:

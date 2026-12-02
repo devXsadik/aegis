@@ -112,11 +112,14 @@ sequenceDiagram
 | Type | Typical trigger | Severity |
 | --- | --- | --- |
 | `CRIMINAL_DETECTED` | Face match against a watchlisted identity | Critical (review before outbound webhooks) |
-| `WEAPON_DETECTED` | Weapon YOLO above threshold | Critical |
+| `WEAPON_DETECTED` | Weapon YOLO, confirmed over frames; names the kind (firearm / blade / blunt), in hand, raised | Critical |
+| `PERSON_TRACKED` | A red-alert subject picked up again by appearance on another camera (joins the subject's path and incident) | Critical |
+| `ASSOCIATE_SUSPICIOUS` | Someone stood next to a watchlisted / armed person for the "suspicious" time (default 2 min, admin setting) | High |
+| `ASSOCIATE_CRIMINAL` | … for the "criminal associate" time (default 5 min): captured and followed like the subject | Critical (review before outbound webhooks) |
 | `FIRE_SMOKE_DETECTED` | Fire / smoke detector | Critical |
 | `FALL_SUSPECTED` | Pose / fall heuristics | High |
 | `SUSPICIOUS_BEHAVIOR` | Loitering, rapid / erratic motion | High |
-| `SUSPICIOUS_VEHICLE` | Vehicle + ANPR / rules | High |
+| `SUSPICIOUS_VEHICLE` | Plate read matches the vehicle watchlist (or is one character off: "possible") | High |
 
 ---
 
@@ -130,7 +133,7 @@ sequenceDiagram
 | **Watchlist · Face registry** | Manage identities and encodings; ingest from `data/watchlist/` |
 | **Evidence** | Snapshots with optional AES-256-GCM encryption and custody trail |
 | **Capture basket** | Zoomed subject stills during critical alerts (`CAPTURE_INTERVAL_SECONDS`); kept only if a critical alert for that camera exists in the last 15 min |
-| **Map** | Camera pins and alert geotags (Leaflet) |
+| **Map** | Camera pins, alert geotags and **subject paths**: a watchlisted person, an armed person, their associates or a watchlisted vehicle seen on camera A then B, C… is one line with direction arrows, numbered stops and travel times (Leaflet) |
 | **Cameras · Zone editor** | Registry, GPS, zones / lines for analytics |
 | **Vehicles** | Tracks and optional plate OCR (multi-read voting) |
 | **Incidents · Reports** | Case-style grouping and incident report API |
@@ -308,6 +311,11 @@ python scripts/ingest_watchlist.py
 
 ## Five-minute demo
 
+No cameras at hand? `make tour` (`python scripts/seed_feature_tour.py`) fills the dashboard with a
+small, realistic morning — a watchlisted person followed across four cameras, someone who met them
+for 5 minutes, an armed person, a watchlisted car on the road cameras, and every other alert type —
+through the same code the live system uses. `make tour-reset` removes it.
+
 Keep the dashboard open at http://localhost:5173 and the pipeline window visible.
 
 | Time | Beat |
@@ -426,6 +434,7 @@ Official marks live under `frontend/public/`. Use the system logo on the command
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Layout, data flow, stage list, alert path |
 | [`docs/DEFENSE.md`](docs/DEFENSE.md) | Graduation demo script, backups, viva Q&A |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Developer setup and conventions |
+| [`docs/SYSTEM_REVIEW.md`](docs/SYSTEM_REVIEW.md) | Full-system review (2026-12): errors found and fixed, weapon / plate / map improvements, what to do next |
 | [`AGENTS.md`](AGENTS.md) | Contributor / coding-agent quick reference |
 | [`.env.example`](.env.example) | Every environment knob |
 

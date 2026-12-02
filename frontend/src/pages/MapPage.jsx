@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Card, Empty, Icons, Seg, Tag, timeAgo, SEVERITY_TONE, useConfirm } from '../components/ui'
 import { OpsMap } from '../components/OpsMap'
 import { FloorPlansCard } from '../components/FloorPlansCard'
-import { groupEvents, spreadCameras } from '../lib/mapGeo'
+import { PATH_COLORS, groupEvents, pathColors, pathStops, spreadCameras, travelLabel } from '../lib/mapGeo'
 import { eventGroup, eventLabel, GROUPS } from '../lib/events'
 import { parseTs } from '../lib/time'
 import { can } from '../lib/permissions'
 import { useToast } from '../components/Toast'
-import { fetchMapCameras, fetchMapEvents, fetchCameraOfficerMap, fetchFloorPlans, updateCamera, updateFloorPlan } from '../services/api'
+import { fetchMapCameras, fetchMapEvents, fetchMapPaths, fetchCameraOfficerMap, fetchFloorPlans, updateCamera, updateFloorPlan } from '../services/api'
 
 const RANGES = [
   { value: 1, label: '1h' },
@@ -28,7 +28,10 @@ export function MapPage({ ctx }) {
   const [loadError, setLoadError] = useState('')
   const [hours, setHours] = useState(24)
   const [groupsOn, setGroupsOn] = useState(() => new Set(MAP_GROUPS.map((g) => g.id).concat('other')))
-  const [layers, setLayers] = useState({ alerts: true, heat: false, coverage: true, plans: true })
+  const [layers, setLayers] = useState({ alerts: true, heat: false, coverage: true, plans: true, paths: true })
+  const [paths, setPaths] = useState([])
+  const [selectedPath, setSelectedPath] = useState(null)
+  const [fitPath, setFitPath] = useState(null)
   const [plans, setPlans] = useState([])
   const [planEditId, setPlanEditId] = useState(null)
   const viewRef = useRef(null)
@@ -55,6 +58,7 @@ export function MapPage({ ctx }) {
     Promise.all([fetchMapCameras(), fetchMapEvents(hours), fetchCameraOfficerMap()])
       .then(([c, e, o]) => { setCameras(c); setEvents(e); setOfficers(o); setLoadError(''); setLoadedAt(Date.now()) })
       .catch((e) => setLoadError(e.message || 'Could not load map data'))
+    fetchMapPaths(hours).then(setPaths).catch(() => setPaths([]))     // older APIs: no paths, map still works
   }, [hours])
 
   useEffect(() => {
@@ -89,6 +93,14 @@ export function MapPage({ ctx }) {
   const groups = useMemo(() => groupEvents(visible, located), [visible, located])
   const unlocated = visible.length - groups.reduce((n, g) => n + g.events.length, 0)
 
+  const colorOf = useMemo(() => pathColors(paths), [paths])
+  const path = paths.find((p) => p.id === selectedPath) || null
+  const pathInfo = useMemo(() => (path ? pathStops(path.trail) : null), [path])
+  const pickPath = (id) => {
+    setSelectedPath(id); setSelectedCam(null); setSelectedGroup(null)
+    setLayers((l) => ({ ...l, paths: true }))
+    setFitPath({ id, t: Date.now() })
+  }
   const cam = cameras.find((c) => c.camera_id === selectedCam) || null
   const camGroup = groups.find((g) => g.cameraId === selectedCam)
   const group = groups.find((g) => g.key === selectedGroup) || null
@@ -166,6 +178,7 @@ export function MapPage({ ctx }) {
             </div>
             <div className="chip-row" role="group" aria-label="Layers">
               <button type="button" className={`chip ${layers.alerts ? 'on' : ''}`} aria-pressed={layers.alerts} onClick={() => toggleLayer('alerts')}>Alerts</button>
+              <button type="button" className={`chip ${layers.paths ? 'on' : ''}`} aria-pressed={layers.paths} onClick={() => toggleLayer('paths')}>Paths{paths.length ? ` (${paths.length})` : ''}</button>
               <button type="button" className={`chip ${layers.heat ? 'on' : ''}`} aria-pressed={layers.heat} onClick={() => toggleLayer('heat')}>Heat</button>
               <button type="button" className={`chip ${layers.coverage ? 'on' : ''}`} aria-pressed={layers.coverage} onClick={() => toggleLayer('coverage')}>Coverage</button>
               {plans.length > 0 && <button type="button" className={`chip ${layers.plans ? 'on' : ''}`} aria-pressed={layers.plans} onClick={() => toggleLayer('plans')}>Floor plans</button>}
@@ -187,17 +200,48 @@ export function MapPage({ ctx }) {
             selectedId={selectedCam} focus={focus} editId={editId} placingId={placingId} fitKey={fitKey}
             onSelectCamera={pickCamera} onSelectGroup={pickGroup} onMoveCamera={onMove} onPlace={onPlace}
             plans={layers.plans ? plans : []} planEditId={planEditId} onPlanBounds={onPlanBounds} viewRef={viewRef}
+            paths={paths} selectedPathId={selectedPath} onSelectPath={pickPath} fitPath={fitPath}
           />
           <div className="map-legend" style={{ marginTop: 10 }}>
             <span className="key"><span className="swatch" style={{ background: 'var(--ok)' }} /> Streaming</span>
             <span className="key"><span className="swatch" style={{ background: 'var(--warn)' }} /> Enabled, no signal</span>
             <span className="key"><span className="swatch" style={{ background: 'var(--text-3)' }} /> Off</span>
             <span className="key"><span className="swatch" style={{ background: 'var(--danger)' }} /> Alerts (number = count)</span>
+            {paths.length > 0 && (
+              <span className="key">
+                <span className="swatch swatch--line" style={{ background: PATH_COLORS.watchlist[0] }} /> Watchlist
+                <span className="swatch swatch--line" style={{ background: PATH_COLORS.associate[0] }} /> Associate
+                <span className="swatch swatch--line" style={{ background: PATH_COLORS.armed[0] }} /> Armed
+                <span className="swatch swatch--line" style={{ background: PATH_COLORS.vehicle[0] }} /> Vehicle path (▲ direction, 1 2 3 order seen)
+              </span>
+            )}
           </div>
           {unlocated > 0 && <p className="muted" style={{ fontSize: 12 }}>{unlocated} alert(s) come from cameras without a location and are not drawn.</p>}
         </Card>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+          {path && pathInfo && (
+            <Card title={path.label} sub={`${pathInfo.stops.length} camera stop(s) · ${path.status === 'active' ? 'being followed' : path.status}${path.verified ? ' · confirmed by an operator' : ' · unverified'}`}
+              actions={<button type="button" className="icon-btn" aria-label="Close path" onClick={() => setSelectedPath(null)}><Icons.close /></button>}>
+              <ol className="path-stops">
+                {pathInfo.stops.map((st, j) => {
+                  const leg = j > 0 ? pathInfo.legs[j - 1] : null
+                  return (
+                    <li key={`${st.camera_id}-${j}`}>
+                      {leg && <span className={`path-leg ${leg.consistent ? '' : 'path-leg--bad'}`}>{travelLabel(leg.seconds)}{leg.consistent ? '' : ' · implausible'}</span>}
+                      <button type="button" className="link-btn" onClick={() => pickCamera(st.camera_id)}><b>{j + 1}. {st.label}</b></button>
+                      <span className="meta">{timeAgo(st.at)}{st.method ? ` · ${st.method}` : ''}{st.count > 1 ? ` · ${st.count}×` : ''}</span>
+                    </li>
+                  )
+                })}
+              </ol>
+              {pathInfo.unplaced > 0 && <p className="muted" style={{ fontSize: 12 }}>{pathInfo.unplaced} sighting(s) at cameras without a location are not drawn.</p>}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                {path.incident_id && <button className="btn btn-sm btn-primary" onClick={() => setPage('incidents')}>Open incident</button>}
+                <button className="btn btn-sm" onClick={() => setFitPath({ id: path.id, t: Date.now() })}>Zoom to path</button>
+              </div>
+            </Card>
+          )}
           {(cam || group) && (
             <Card title={cam ? (cam.name || cam.camera_id) : `${group.name || 'Location'} · ${group.events.length} alert(s)`} sub={cam ? `${cam.location || 'no location name'}` : 'alerts at this point'}>
               {cam && (
@@ -234,6 +278,22 @@ export function MapPage({ ctx }) {
               {group && <button className="btn btn-sm" style={{ marginTop: 8 }} onClick={() => setPage('alerts')}>Open in Alerts</button>}
             </Card>
           )}
+
+          <Card title="Subject paths" sub={`each subject in the order cameras saw them · last ${hours === 168 ? '7 days' : `${hours}h`}`}>
+            {paths.length === 0 && <Empty icon={Icons.eye}>Nobody followed across cameras in this window</Empty>}
+            {paths.slice(0, 12).map((p) => {
+              const { stops } = pathStops(p.trail)
+              return (
+                <button key={p.id} type="button" className={`row ops-camrow ${p.id === selectedPath ? 'on' : ''}`} onClick={() => pickPath(p.id)}>
+                  <span style={{ textAlign: 'left', minWidth: 0 }}>
+                    <b><span className="track-dot" style={{ background: colorOf[p.id] }} />{p.label}</b>
+                    <span className="meta" style={{ display: 'block' }}>{stops.map((st) => st.label).join(' → ') || 'no camera location'} · {timeAgo(p.last_seen)}</span>
+                  </span>
+                  <Tag tone={p.status === 'active' ? 'danger' : 'muted'}>{p.status === 'active' ? 'Live' : p.status}</Tag>
+                </button>
+              )
+            })}
+          </Card>
 
           <Card title="Cameras" sub={`${counts.off} off · ${noGps.length} without location`}>
             <input className="input" placeholder="Search cameras" aria-label="Search cameras" value={search} onChange={(e) => setSearch(e.target.value)} style={{ marginBottom: 8 }} />

@@ -78,7 +78,7 @@ class ReviewQueueItem(Base):
     __tablename__ = "review_queue"
 
     id = Column(Integer, primary_key=True, index=True)
-    kind = Column(String(10), nullable=False)             # vehicle | face
+    kind = Column(String(10), nullable=False)             # vehicle | face | weapon (false-alarm stills: negatives)
     reason = Column(String(20), nullable=False)           # rejected_match | correction
     field = Column(String(20), nullable=True)             # color | vehicle_type | make_model | plate | identity
     predicted = Column(String(80), nullable=True)

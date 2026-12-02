@@ -15,7 +15,7 @@ class Alert(Base):
     camera_id = Column(String(50), nullable=True)
     track_id = Column(Integer, nullable=True)
     person_name = Column(String(100), nullable=True)
-    plate_number = Column(String(20), nullable=True)
+    plate_number = Column(String(40), nullable=True)      # a full BD plate is 17-22+ characters
     evidence_id = Column(Integer, nullable=True)
 
     message = Column(Text, nullable=True)

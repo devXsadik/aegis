@@ -24,6 +24,9 @@ class DetectionStage(PipelineStage):
         self.bags = bags                    # scene_events.abandoned_object: bags in the same pass
         self.weapon_detector = weapon_detector
         self.fire_detector = fire_detector
+        # Set by the factory to the behavior stage: its last pose pass gives the wrists for the
+        # weapon model's hand crops (one frame old, close enough at the pipeline's frame rate).
+        self.pose_source = None
 
     def process(self, ctx: FrameContext) -> FrameContext:
         # Human detection (always enabled), vehicles too in fast mode
@@ -48,7 +51,11 @@ class DetectionStage(PipelineStage):
         # Weapon detection
         if self.weapon_detector is not None:
             try:
-                ctx.weapon_detections = self.weapon_detector.detect(ctx.frame, people=ctx.human_detections)
+                hands = None
+                if getattr(self.weapon_detector, "hand_crops", False) and self.pose_source is not None:
+                    from core.detectors.weapon_detector import wrists_from_poses
+                    hands = wrists_from_poses(getattr(self.pose_source, "_last_poses", None))
+                ctx.weapon_detections = self.weapon_detector.detect(ctx.frame, people=ctx.human_detections, hands=hands)
                 ctx.weapon_present = len(ctx.weapon_detections) > 0
             except Exception as e:
                 logger.warning(f"Weapon detection error: {e}")

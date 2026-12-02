@@ -127,7 +127,8 @@ def _label(target: dict) -> str:
 def on_sighting(db: Session, *, kind: str, target_ref: str, target: dict, camera_id: str, ts: datetime,
                 direction: Optional[str] = None, bearing: Optional[float] = None, method: str = "",
                 confidence: Optional[float] = None, detection_id: Optional[int] = None,
-                alert_id: Optional[int] = None, incident_id: Optional[int] = None) -> CrossCameraTrack:
+                alert_id: Optional[int] = None, incident_id: Optional[int] = None,
+                label: Optional[str] = None) -> CrossCameraTrack:
     """Record one sighting of a watchlisted target and do the handoff."""
     ts = _naive(ts)
     if bearing is None and direction:
@@ -140,9 +141,12 @@ def on_sighting(db: Session, *, kind: str, target_ref: str, target: dict, camera
             track.direction, track.bearing = direction, bearing
         return track
     if track is None:
-        track = CrossCameraTrack(kind=kind, target_ref=target_ref, incident_id=incident_id, status="active")
+        track = CrossCameraTrack(kind=kind, target_ref=target_ref, incident_id=incident_id, status="active",
+                                 label=(label or _label(target))[:120])
         db.add(track)
         db.flush()
+    elif label and not track.label:
+        track.label = label[:120]
     if incident_id and not track.incident_id:
         track.incident_id = incident_id
     consistent, note = True, None
@@ -293,12 +297,12 @@ def _target_info(db: Session, track: CrossCameraTrack) -> dict:
     if track.kind == "vehicle":
         from backend.models.watchlist import WatchlistVehicle
         v = db.query(WatchlistVehicle).filter(WatchlistVehicle.ref == track.target_ref).first()
-        return {"ref": track.target_ref, "plate": v.plate_raw if v else None,
+        return {"ref": track.target_ref, "plate": v.plate_raw if v else (track.label or track.target_ref),
                 "vehicle_type": v.vehicle_type if v else None, "color_primary": v.color_primary if v else None,
                 "make_model": v.make_model if v else None}
     from backend.models.known_person import KnownPerson
     p = db.query(KnownPerson).filter(KnownPerson.person_id == track.target_ref).first()
-    return {"ref": track.target_ref, "name": p.name if p else track.target_ref}
+    return {"ref": track.target_ref, "name": p.name if p else (track.label or track.target_ref)}
 
 
 # ——— lookout sweep (expand → lost) ———
@@ -368,18 +372,96 @@ def _notify_lost(db: Session, track: CrossCameraTrack, inc: Optional[Incident]) 
            priority="high", incident_id=track.incident_id, dedup_key=f"lost:{track.id}")
 
 
+def track_trail(track: CrossCameraTrack, cams: Dict[str, Camera]) -> List[dict]:
+    """One track's hops in time order with camera positions (what the maps draw as a line)."""
+    pts = []
+    for h in track.hops:
+        c = cams.get(h.camera_id)
+        pts.append({"camera_id": h.camera_id, "label": c.name if c else h.camera_id, "lat": c.lat if c else None,
+                    "lng": c.lng if c else None, "at": h.seen_at.isoformat() if h.seen_at else None,
+                    "direction": h.direction, "consistent": h.consistent, "bolo": h.bolo_ref, "method": h.method,
+                    "alert_id": h.alert_id, "note": h.note,
+                    "snapshot": f"/api/v1/detections/{h.detection_id}/crop" if h.detection_id else None})
+    pts.sort(key=lambda p: p["at"] or "")
+    return pts
+
+
 def trail(db: Session, incident_id: int) -> List[dict]:
     """Movement trail for the incident map: hops in time order with camera positions."""
     tracks = db.query(CrossCameraTrack).filter(CrossCameraTrack.incident_id == incident_id).all()
     cams = {c.camera_id: c for c in db.query(Camera)}
-    pts = []
-    for t in tracks:
-        for h in t.hops:
-            c = cams.get(h.camera_id)
-            pts.append({"camera_id": h.camera_id, "label": c.name if c else h.camera_id, "lat": c.lat if c else None,
-                        "lng": c.lng if c else None, "at": h.seen_at.isoformat() if h.seen_at else None,
-                        "direction": h.direction, "consistent": h.consistent, "bolo": h.bolo_ref,
-                        "alert_id": h.alert_id,
-                        "snapshot": f"/api/v1/detections/{h.detection_id}/crop" if h.detection_id else None})
+    pts = [p for t in tracks for p in track_trail(t, cams)]
     pts.sort(key=lambda p: p["at"] or "")
     return pts
+
+
+# ——— subjects raised by the on-site pipeline (main.py) ———
+
+# Alert types from the pipeline that put a person (or a vehicle) on a cross-camera track.
+PIPELINE_TRACKED_TYPES = {"CRIMINAL_DETECTED", "PERSON_TRACKED", "WEAPON_DETECTED", "ASSOCIATE_CRIMINAL",
+                          "SUSPICIOUS_VEHICLE"}
+
+
+def _ref(key: str) -> str:
+    """target_ref is 40 characters; long pipeline keys (camera ids are up to 50) keep a hash."""
+    import hashlib
+    return key if len(key) <= 40 else f"{key[:28]}~{hashlib.sha1(key.encode()).hexdigest()[:11]}"
+
+
+def subject_from_alert(alert_type: str, camera_id: Optional[str], track_id: Optional[int],
+                       person_name: Optional[str], plate_number: Optional[str], target_key: Optional[str] = None,
+                       target_label: Optional[str] = None) -> Optional[dict]:
+    """What a pipeline alert says about WHO to follow, so a sighting on camera A and the same subject
+    picked up on camera B land on one track (one line on the map, one incident).
+
+    Keys match core/tracking/cross_camera.py: "name:<person_id>" (watchlist), "armed:<camera>:<track>"
+    (weapon), "assoc:<camera>:<track>" (long contact with a red-alert subject)."""
+    if alert_type not in PIPELINE_TRACKED_TYPES or not camera_id:
+        return None
+    if alert_type == "SUSPICIOUS_VEHICLE":
+        if not plate_number:
+            return None
+        from core.analysis.bd_plate import canonical
+        from core.analysis.anpr import normalize_plate
+        ref = canonical(plate_number) or normalize_plate(plate_number)
+        return {"kind": "vehicle", "ref": _ref(ref), "label": plate_number, "method": "plate"}
+    key = target_key
+    if not key:
+        if alert_type == "CRIMINAL_DETECTED" and person_name:
+            key = f"name:{person_name}"
+        elif alert_type == "WEAPON_DETECTED" and track_id is not None and track_id >= 0:
+            key = f"armed:{camera_id}:{track_id}"
+        elif alert_type == "ASSOCIATE_CRIMINAL" and track_id is not None:
+            key = f"assoc:{camera_id}:{track_id}"
+        else:
+            return None                # a weapon nobody holds, a tracked alert without its key: no subject
+    if key.startswith("name:"):
+        ref, label = key[5:], target_label or person_name or key[5:]
+    else:
+        ref = key
+        label = target_label or ("Armed person" if key.startswith("armed:") else
+                                 "Associate" if key.startswith("assoc:") else "Tracked person")
+    method = {"CRIMINAL_DETECTED": "face", "PERSON_TRACKED": "appearance", "WEAPON_DETECTED": "weapon",
+              "ASSOCIATE_CRIMINAL": "contact"}.get(alert_type, "")
+    return {"kind": "person", "ref": _ref(ref), "label": label, "method": method}
+
+
+def recent_paths(db: Session, hours: float = 24.0, limit: int = 100) -> List[dict]:
+    """Tracks seen in the last `hours` (active, lost or closed) with their trail, newest first:
+    the operations map draws each as a line from camera to camera."""
+    cutoff = utcnow() - timedelta(hours=hours)
+    cams = {c.camera_id: c for c in db.query(Camera)}
+    out = []
+    for t in (db.query(CrossCameraTrack).filter(CrossCameraTrack.last_seen >= cutoff)
+              .order_by(CrossCameraTrack.last_seen.desc()).limit(limit)):
+        pts = track_trail(t, cams)
+        info = _target_info(db, t)
+        subject = ("vehicle" if t.kind == "vehicle" else "armed" if t.target_ref.startswith("armed:")
+                   else "associate" if t.target_ref.startswith("assoc:") else "watchlist")
+        out.append({"id": t.id, "kind": t.kind, "subject": subject, "target_ref": t.target_ref,
+                    "label": info.get("name") or info.get("plate") or t.label or t.target_ref,
+                    "status": t.status, "verified": bool(t.verified), "incident_id": t.incident_id,
+                    "direction": t.direction, "last_camera": t.last_camera,
+                    "last_seen": t.last_seen.isoformat() if t.last_seen else None,
+                    "cameras": len({p["camera_id"] for p in pts}), "trail": pts})
+    return out

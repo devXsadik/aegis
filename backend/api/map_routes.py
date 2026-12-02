@@ -95,6 +95,18 @@ def get_map_events(
     return out
 
 
+@router.get("/paths")
+def get_map_paths(
+    hours: int = Query(24, ge=1, le=168),
+    db: Session = Depends(get_db),
+    user: User = Depends(operator_or_admin),
+):
+    """Subjects followed from camera to camera (watchlist matches, armed people, their associates,
+    watchlisted vehicles): each with its sightings in time order, drawn as a line on the map."""
+    from backend.services.tracking import recent_paths
+    return recent_paths(db, hours=hours)
+
+
 # --- Floor plans ------------------------------------------------------------------------------
 PLAN_MAX_BYTES = 10 * 1024 * 1024
 PLAN_MAX_SIDE = 4000          # bigger plans are scaled down: the map never needs more

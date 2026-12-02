@@ -42,6 +42,8 @@ NON_PERSON_TYPES = {"FIRE_SMOKE_DETECTED"}
 SCOPE_KEY = "capture.scope"
 SCOPES = ("red", "suspicious")
 SUSPICIOUS_TYPE = "SUSPICIOUS_BEHAVIOR"
+# High (not critical) alerts whose stills are kept only with the "suspicious" scope.
+SUSPICIOUS_TYPES = {SUSPICIOUS_TYPE, "ASSOCIATE_SUSPICIOUS"}
 
 
 def capture_scope(db: Session) -> str:
@@ -80,7 +82,7 @@ def _serialize(c: AlertCapture, seq: Optional[int] = None, subject: Optional[dic
 
 def _find_alert(db: Session, alert_type: str, camera_id: str, track_id: Optional[int]) -> Optional[Alert]:
     cutoff = utcnow() - timedelta(minutes=ALERT_WINDOW_MINUTES)
-    severity = "high" if alert_type == SUSPICIOUS_TYPE else "critical"
+    severity = "high" if alert_type in SUSPICIOUS_TYPES else "critical"
     q = db.query(Alert).filter(
         Alert.alert_type == alert_type, Alert.camera_id == camera_id,
         Alert.severity == severity, Alert.timestamp >= cutoff,
@@ -101,7 +103,7 @@ def _store(image: bytes, fields: dict) -> dict:
 
     db = SessionLocal()
     try:
-        if fields["alert_type"] == SUSPICIOUS_TYPE and capture_scope(db) != "suspicious":
+        if fields["alert_type"] in SUSPICIOUS_TYPES and capture_scope(db) != "suspicious":
             return {"status": "off"}               # basket is set to red alerts only
         alert = _find_alert(db, fields["alert_type"], fields["camera_id"], fields["track_id"])
         if alert is None:
@@ -204,7 +206,7 @@ def list_captures(
     """Newest first. Image bytes are served separately by /captures/{id}/image."""
     query = db.query(AlertCapture).options(defer(AlertCapture.image_data))
     if capture_scope(db) != "suspicious":
-        query = query.filter(AlertCapture.alert_type != SUSPICIOUS_TYPE)
+        query = query.filter(AlertCapture.alert_type.notin_(SUSPICIOUS_TYPES))
     if alert_id is not None:
         query = query.filter(AlertCapture.alert_id == alert_id)
     if camera_id:

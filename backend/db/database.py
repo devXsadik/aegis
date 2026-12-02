@@ -227,6 +227,7 @@ _ADDITIVE_COLUMNS = [
     ("known_persons", "expires_at", "TIMESTAMP"),
     ("known_persons", "decision_note", "TEXT"),
     ("known_persons", "needs_review", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("cross_camera_tracks", "label", "VARCHAR(120)"),
 ]
 
 

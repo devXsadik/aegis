@@ -26,7 +26,7 @@ class VehicleDetection(Base):
     camera_location = Column(String(50), nullable=False, index=True)
     track_id = Column(Integer, nullable=False)
     vehicle_type = Column(String(20), nullable=False)
-    license_plate = Column(String(20), nullable=True)
+    license_plate = Column(String(40), nullable=True)
     plate_confidence = Column(String(10), nullable=True)
     is_suspicious = Column(Boolean, default=False)
     evidence_id = Column(Integer, nullable=True)

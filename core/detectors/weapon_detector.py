@@ -8,6 +8,17 @@ scanning a 1920x1080 frame at 640 px shrinks it three times more. `mode` decides
                  `crop_size`, so a knife in a hand is back at the size the model knows. One batched
                  pass for up to `max_crops` people (most confident first).
     both         full frame + person crops, overlapping boxes merged (default)
+
+Two extra looks, each off unless configured (config.yaml `weapon:`):
+
+    hand_crops   a square around each visible wrist of the latest pose pass, enlarged to
+                 `hand_crop_size`: what a person holds is where the hands are, and a hand crop
+                 enlarges it ~2-3x more than the whole-person crop does.
+    tiles        the full frame split into N x N overlapping tiles (SAHI-style) for 2-4K cameras:
+                 the model sees each tile at its own resolution instead of the frame shrunk to 640.
+
+With more people in view than `max_crops`, the close look rotates through them frame by frame
+(most confident first), so a fifth person in a crowd is also inspected, not only the top four.
 """
 
 from __future__ import annotations
@@ -29,6 +40,51 @@ def crop_region(box, frame_shape, pad_x: float = 0.35, pad_y: float = 0.12):
     bw, bh = x2 - x1, y2 - y1
     return (max(0, int(x1 - pad_x * bw)), max(0, int(y1 - pad_y * bh)),
             min(w, int(x2 + pad_x * bw)), min(h, int(y2 + pad_y * bh)))
+
+
+def hand_region(wrist, person_h: float, frame_shape, frac: float = 0.6):
+    """Square around a wrist, `frac` of the person's height on a side (a forearm and what the hand
+    holds), clipped to the frame → (x1, y1, x2, y2)."""
+    h, w = frame_shape[:2]
+    half = max(8.0, frac * person_h / 2)
+    x, y = wrist
+    return (max(0, int(x - half)), max(0, int(y - half)), min(w, int(x + half)), min(h, int(y + half)))
+
+
+def tile_regions(frame_shape, n: int = 2, overlap: float = 0.2):
+    """n x n tiles covering the frame, each overlapping its neighbours by `overlap` of a tile, so an
+    object cut by a tile edge is whole in the next one → [(x1, y1, x2, y2)]."""
+    h, w = frame_shape[:2]
+    if n < 2:
+        return [(0, 0, w, h)]
+    tw, th = w / (n - (n - 1) * overlap), h / (n - (n - 1) * overlap)
+    sx, sy = tw * (1 - overlap), th * (1 - overlap)
+    out = []
+    for r in range(n):
+        for c in range(n):
+            x1, y1 = int(c * sx), int(r * sy)
+            x2 = w if c == n - 1 else min(w, int(x1 + tw))      # the last column / row reaches the edge
+            y2 = h if r == n - 1 else min(h, int(y1 + th))
+            out.append((x1, y1, x2, y2))
+    return out
+
+
+WRISTS = ("left_wrist", "right_wrist")
+
+
+def wrists_from_poses(poses: Optional[dict], min_conf: float = 0.3) -> list:
+    """Visible wrists of the last pose pass → [((x, y), person_height)]."""
+    out = []
+    for p in (poses or {}).values():
+        kpts, box = p.get("kpts") or {}, p.get("bbox")
+        if not box:
+            continue
+        ph = max(1.0, float(box[3] - box[1]))
+        for name in WRISTS:
+            k = kpts.get(name)
+            if k is not None and (len(k) < 3 or k[2] >= min_conf):
+                out.append(((float(k[0]), float(k[1])), ph))
+    return out
 
 
 def to_frame(box, region, scale: float):
@@ -57,9 +113,19 @@ def merge(dets: Sequence[dict], iou: float = 0.45) -> List[dict]:
 
 
 class WeaponDetector:
+    # Defaults for the optional looks (also for instances built without __init__, as tests do).
+    hand_crops = False
+    hand_crop_size = 320
+    max_hand_crops = 4
+    hand_crop_frac = 0.6
+    tiles = 0
+    _turn = 0
+
     def __init__(self, model_path: str, conf_threshold: float = 0.4, device: str = "cpu",
-                 mode: str = "both", crop_size: int = 640, max_crops: int = 4, min_person_px: int = 40):
-        self.model = YOLO(model_path)
+                 mode: str = "both", crop_size: int = 640, max_crops: int = 4, min_person_px: int = 40,
+                 hand_crops: bool = False, hand_crop_size: int = 320, max_hand_crops: int = 4,
+                 hand_crop_frac: float = 0.6, tiles: int = 0, model=None):
+        self.model = model if model is not None else YOLO(model_path)
         self.names = dict(getattr(self.model, "names", {}) or {})
         self.conf_threshold = conf_threshold
         self.device = device
@@ -67,17 +133,63 @@ class WeaponDetector:
         self.crop_size = crop_size
         self.max_crops = max_crops
         self.min_person_px = min_person_px      # smaller people: even enlarged, nothing to see
+        self.hand_crops = hand_crops
+        self.hand_crop_size = hand_crop_size
+        self.max_hand_crops = max_hand_crops
+        self.hand_crop_frac = hand_crop_frac
+        self.tiles = int(tiles or 0)
+        self._turn = 0                          # rotates the close look through a crowd
         self._lock = lock_for(device)
 
     def _det(self, x1, y1, x2, y2, conf, cls) -> dict:
         return {"bbox": (x1, y1, x2, y2), "score": conf, "class_id": cls,
                 "class_name": self.names.get(cls, "weapon")}
 
+    def _pick(self, people) -> list:
+        """Up to `max_crops` people for a close look: the most confident first, and with more
+        people than that, a different group every frame so everyone gets looked at."""
+        tall = sorted((p for p in people or [] if (p[0][3] - p[0][1]) >= self.min_person_px),
+                      key=lambda p: p[1], reverse=True)
+        if len(tall) <= self.max_crops:
+            return tall
+        start = (self._turn * self.max_crops) % len(tall)
+        self._turn += 1
+        return [tall[(start + i) % len(tall)] for i in range(self.max_crops)]
+
+    @staticmethod
+    def _enlarge(frame, region, size: int):
+        import cv2
+        rw, rh = region[2] - region[0], region[3] - region[1]
+        scale = size / max(rw, rh)
+        img = frame[region[1]:region[3], region[0]:region[2]]
+        if abs(scale - 1.0) > 0.05:
+            img = cv2.resize(img, (max(1, int(rw * scale)), max(1, int(rh * scale))),
+                             interpolation=cv2.INTER_LINEAR if scale > 1 else cv2.INTER_AREA)
+        else:
+            scale = 1.0
+        return region, scale, img
+
+    def _hand_crops(self, frame, hands) -> list:
+        """[(region, scale, image)] around visible wrists; two hands of one person close together
+        share a crop."""
+        out, regions = [], []
+        for wrist, ph in sorted(hands or [], key=lambda h: -h[1]):
+            if ph < self.min_person_px:
+                continue
+            r = hand_region(wrist, ph, frame.shape, self.hand_crop_frac)
+            if r[2] - r[0] < 8 or r[3] - r[1] < 8 or any(_iou(r, q) > 0.5 for q in regions):
+                continue
+            regions.append(r)
+            if len(regions) >= self.max_hand_crops:
+                break
+        for r in regions:
+            out.append(self._enlarge(frame, r, self.hand_crop_size))
+        return out
+
     def _crops(self, frame: np.ndarray, people) -> list:
         """[(region, scale, image)] for the people worth a closer look."""
         import cv2
-        picked = sorted((p for p in people or [] if (p[0][3] - p[0][1]) >= self.min_person_px),
-                        key=lambda p: p[1], reverse=True)[: self.max_crops]
+        picked = self._pick(people)
         out = []
         for box, _conf, _cls in picked:
             region = crop_region(box, frame.shape)
@@ -95,20 +207,26 @@ class WeaponDetector:
             out.append((region, scale, img))
         return out
 
-    def detect(self, frame: np.ndarray, people: Optional[list] = None):
-        """`people`: the person detections of this frame ([box, conf, cls]); needed for crops."""
+    def detect(self, frame: np.ndarray, people: Optional[list] = None, hands: Optional[list] = None):
+        """`people`: the person detections of this frame ([box, conf, cls]); needed for crops.
+        `hands`: [((x, y), person_height)] visible wrists (wrists_from_poses), for hand crops."""
         crops = self._crops(frame, people) if self.mode != "full" and people else []
+        if self.hand_crops and hands:
+            crops += self._hand_crops(frame, hands)
         full = self.mode in ("full", "both") or not crops     # person_crop with nobody usable: whole frame
-        images = ([frame] if full else []) + [c[2] for c in crops]
-        if not images:
+        whole = []
+        if full:
+            if self.tiles >= 2 and max(frame.shape[:2]) > 1280:          # 1080p and up
+                whole = [(r, 1.0, frame[r[1]:r[3], r[0]:r[2]]) for r in tile_regions(frame.shape, self.tiles)]
+            whole = [((0, 0, frame.shape[1], frame.shape[0]), 1.0, frame)] + whole
+        looks = whole + crops
+        if not looks:
             return []
         with self._lock:
-            results = self.model(images, conf=self.conf_threshold, verbose=False, device=self.device)
+            results = self.model([img for _, _, img in looks], conf=self.conf_threshold, verbose=False, device=self.device)
             per_image = [read_boxes([r]) for r in results]       # tensor reads inside the lock
         dets = []
-        if full:
-            dets += [self._det(*b) for b in per_image.pop(0)]
-        for (region, scale, _img), boxes in zip(crops, per_image):
+        for (region, scale, _img), boxes in zip(looks, per_image):
             for x1, y1, x2, y2, conf, cls in boxes:
                 dets.append(self._det(*to_frame((x1, y1, x2, y2), region, scale), conf, cls))
-        return merge(dets) if crops else dets
+        return merge(dets) if len(looks) > 1 else dets

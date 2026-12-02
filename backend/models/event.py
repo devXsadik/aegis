@@ -18,7 +18,7 @@ class Event(Base):
     track_id = Column(Integer, nullable=True)
     zone = Column(String(50), nullable=True)
     person_name = Column(String(100), nullable=True)
-    plate_number = Column(String(20), nullable=True)
+    plate_number = Column(String(40), nullable=True)
     confidence = Column(Float, nullable=True)
     alert_id = Column(Integer, nullable=True, index=True)
     evidence_id = Column(Integer, nullable=True)
