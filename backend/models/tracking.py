@@ -32,6 +32,7 @@ class CrossCameraTrack(Base):
     id = Column(Integer, primary_key=True, index=True)
     kind = Column(String(10), nullable=False)                 # vehicle | person
     target_ref = Column(String(40), nullable=False, index=True)
+    label = Column(String(120), nullable=True)                # shown on the map ("Armed person", "Associate of …")
     incident_id = Column(Integer, nullable=True, index=True)
     status = Column(String(10), nullable=False, default="active", server_default="active", index=True)  # active|lost|closed
     verified = Column(Boolean, nullable=False, default=False, server_default="0")   # an operator confirmed it

@@ -2,9 +2,15 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'claude/**']
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -20,6 +26,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y cmake libgl1
+          # CPU wheels, as in the Dockerfile: the CUDA build is ~3 GB and no runner has a GPU.
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements-dev.txt
 
       - name: Lint
@@ -45,6 +53,8 @@ jobs:
           cache: pip
       - run: |
           sudo apt-get update && sudo apt-get install -y cmake libgl1
+          # CPU wheels, as in the Dockerfile: the CUDA build is ~3 GB and no runner has a GPU.
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements-dev.txt
       - name: Alembic upgrade / check / downgrade on empty DB
         env:
@@ -83,6 +93,8 @@ jobs:
           cache: pip
       - run: |
           sudo apt-get update && sudo apt-get install -y cmake libgl1
+          # CPU wheels, as in the Dockerfile: the CUDA build is ~3 GB and no runner has a GPU.
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements-dev.txt
       - uses: actions/setup-node@v4
         with:

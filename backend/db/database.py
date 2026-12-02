@@ -120,6 +120,18 @@ if DATABASE_URL.startswith("sqlite"):
         pool_size=int(os.getenv("SQLITE_POOL_SIZE", "20")),
         max_overflow=int(os.getenv("SQLITE_MAX_OVERFLOW", "40")),
     )
+
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_on_connect(dbapi_conn, _connection_record):  # noqa: ARG001
+        # WAL lets the pipeline read face encodings while the API writes alerts/evidence.
+        # Without it, laptop demos hit "database is locked" and alert dispatch times out.
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA busy_timeout=30000")
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.close()
 else:
     if "sslmode=require" in DATABASE_URL:
         _connect_args["sslmode"] = "require"
@@ -227,6 +239,7 @@ _ADDITIVE_COLUMNS = [
     ("known_persons", "expires_at", "TIMESTAMP"),
     ("known_persons", "decision_note", "TEXT"),
     ("known_persons", "needs_review", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("cross_camera_tracks", "label", "VARCHAR(120)"),
 ]
 
 

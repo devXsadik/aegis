@@ -1,4 +1,5 @@
 """End-to-end vehicle matching: ingest → score → alert, lookouts, search with audit."""
+import os
 import base64
 import json
 import uuid
@@ -18,7 +19,7 @@ from clock import utcnow
 
 client = TestClient(app)
 RUN = uuid.uuid4().hex[:6]
-KEY = {"X-Internal-Key": "test-internal-key-for-ci"}
+KEY = {"X-Internal-Key": os.environ["INTERNAL_API_KEY"]}
 
 
 def _user(name, role):

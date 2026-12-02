@@ -64,6 +64,10 @@ class DispatchAlertRequest(BaseModel):
     camera_lng: Optional[float] = None
     zone: Optional[str] = None
     confidence: Optional[float] = None
+    # Who is being followed (core/tracking/cross_camera.py keys: name:<id>, armed:<cam>:<track>, assoc:…)
+    target_key: Optional[str] = None
+    target_label: Optional[str] = None
+    weapon_class: Optional[str] = None
 
 
 @router.post("/dispatch")
@@ -76,6 +80,10 @@ async def auto_dispatch_alert(
     Saves DB + audit log + WebSocket + webhooks in one call.
     """
     verify_internal_key(x_internal_key)
+    from backend.services.tracking import subject_from_alert
+    target = subject_from_alert(body.alert_type, body.camera_id, body.track_id, body.person_name,
+                                body.plate_number, body.target_key, body.target_label)
+    extra = {k: v for k, v in (("target_key", body.target_key), ("weapon_class", body.weapon_class)) if v}
     result = await dispatch_alert(
         alert_type=body.alert_type,
         severity=body.severity,
@@ -90,6 +98,8 @@ async def auto_dispatch_alert(
         camera_lng=body.camera_lng,
         zone=body.zone,
         confidence=body.confidence,
+        track_target=target,
+        extra=extra or None,
     )
     return result
 

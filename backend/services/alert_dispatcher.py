@@ -68,7 +68,11 @@ def _geo_details(lat, lng, camera_name, camera_id) -> Optional[str]:
 
 # Identification-type alerts: external webhooks wait for human confirmation.
 # Identification alerts: an operator must confirm before anything leaves the command centre.
-REVIEW_REQUIRED_TYPES = {"CRIMINAL_DETECTED", "VEHICLE_MATCH", "FACE_MATCH", "LOOKOUT_MATCH"}
+REVIEW_REQUIRED_TYPES = {"CRIMINAL_DETECTED", "VEHICLE_MATCH", "FACE_MATCH", "LOOKOUT_MATCH", "ASSOCIATE_CRIMINAL"}
+
+# Alerts about one person among several in view (no name to tell them apart): one open alert per
+# tracked person, not per camera, or the second associate of the same subject would be swallowed.
+PER_TRACK_DEDUP_TYPES = {"ASSOCIATE_SUSPICIOUS", "ASSOCIATE_CRIMINAL"}
 
 
 def _merge_details(geo: Optional[str], extra: Optional[dict]) -> Optional[str]:
@@ -87,7 +91,7 @@ async def _send_webhooks(alert_type: str, payload: dict) -> str:
         return ""
     urls = _webhook_urls()
     sent = []
-    if alert_type == "CRIMINAL_DETECTED":
+    if alert_type in ("CRIMINAL_DETECTED", "ASSOCIATE_CRIMINAL"):
         keys = ("law_enforcement", "security")
     elif alert_type in ("WEAPON_DETECTED", "FIRE_SMOKE_DETECTED"):
         keys = ("emergency", "security")
@@ -125,8 +129,14 @@ async def dispatch_alert(
     confidence: Optional[float] = None,
     extra: Optional[dict] = None,
     attach_incident_id: Optional[int] = None,
+    track_target: Optional[dict] = None,
 ) -> dict:
-    """Fully automated alert dispatch with pinpoint camera GPS."""
+    """Fully automated alert dispatch with pinpoint camera GPS.
+
+    `track_target` ({kind, ref, label, method}, from tracking.subject_from_alert): the alert is a
+    sighting of someone (or a vehicle) being followed. The sighting is recorded on the subject's
+    cross-camera track, so camera A then camera B becomes one line on the maps, and a sighting of a
+    subject that already has an incident is added to THAT incident instead of opening a new one."""
     own_session = db is None
     if own_session:
         db = SessionLocal()
@@ -137,12 +147,18 @@ async def dispatch_alert(
         window = int(os.getenv("ALERT_DEDUPE_SECONDS", "120"))
         if window > 0 and alert_type != "PIPELINE_HEARTBEAT":
             cutoff = utcnow() - timedelta(seconds=window)
-            dup = db.query(Alert).filter(
+            dup_q = db.query(Alert).filter(
                 Alert.alert_type == alert_type, Alert.camera_id == camera_id,
                 Alert.person_name == person_name, Alert.plate_number == plate_number,
                 Alert.acknowledged == False, Alert.dismissed == False,  # noqa: E712
-                Alert.timestamp >= cutoff).order_by(Alert.id.desc()).first()
+                Alert.timestamp >= cutoff)
+            if alert_type in PER_TRACK_DEDUP_TYPES and track_id is not None:
+                dup_q = dup_q.filter(Alert.track_id == track_id)
+            dup = dup_q.order_by(Alert.id.desc()).first()
             if dup:
+                if track_target:      # still in view: keeps the track alive (no new hop on the same camera)
+                    _record_sighting(db, track_target, camera_id, confidence, alert_id=None, incident_id=None)
+                    db.commit()
                 return {"status": "deduplicated", "alert_id": dup.id}
 
         display_name = None
@@ -168,6 +184,14 @@ async def dispatch_alert(
 
         if display_name and person_name in message:
             message = message.replace(person_name, f"{display_name} ({person_name})", 1)
+        if track_target and display_name and track_target.get("label") in (None, person_name):
+            track_target = {**track_target, "label": display_name}
+
+        if track_target and not attach_incident_id:
+            from backend.services import tracking
+            running = tracking.active_track(db, track_target["kind"], track_target["ref"])
+            if running is not None and running.incident_id:
+                attach_incident_id = running.incident_id     # same subject: same incident, new timeline entry
 
         if camera_lat is not None and camera_lng is not None:
             message += f" | GPS: {camera_lat:.5f}, {camera_lng:.5f}"
@@ -234,7 +258,7 @@ async def dispatch_alert(
                 camera_location=camera_location or camera_id or "unknown",
                 track_id=int(track_id or 0),
                 vehicle_type="vehicle",
-                license_plate=str(plate_number).upper()[:20],
+                license_plate=str(plate_number).upper()[:40],
                 plate_confidence=f"{float(confidence):.3f}" if confidence is not None else None,
                 is_suspicious=True,
             ))
@@ -259,6 +283,15 @@ async def dispatch_alert(
                 db.commit()
             except Exception as ie:
                 logger.warning(f"Auto-incident create failed: {ie}")
+                db.rollback()
+
+        if track_target:
+            try:
+                _record_sighting(db, track_target, camera_id, confidence, alert_id=alert.id,
+                                 incident_id=incident.id if incident is not None else None)
+                db.commit()
+            except Exception as te:  # noqa: BLE001  (the alert itself is already saved)
+                logger.warning(f"Cross-camera sighting not recorded: {te}")
                 db.rollback()
 
         # Camera -> assigned police officer(s): assign the ticket, then page them (SMS webhook).
@@ -330,6 +363,16 @@ async def dispatch_alert(
     finally:
         if own_session:
             db.close()
+
+def _record_sighting(db: Session, target: dict, camera_id: Optional[str], confidence: Optional[float],
+                     alert_id: Optional[int], incident_id: Optional[int]) -> None:
+    if not camera_id:
+        return
+    from backend.services import tracking
+    tracking.on_sighting(db, kind=target["kind"], target_ref=target["ref"], target={"name": target.get("label")},
+                         camera_id=camera_id, ts=utcnow(), method=target.get("method", ""), confidence=confidence,
+                         alert_id=alert_id, incident_id=incident_id, label=target.get("label"))
+
 
 async def release_held_webhooks(alert: Alert) -> str:
     """Send the external webhooks that were held pending human confirmation."""

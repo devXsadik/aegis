@@ -206,6 +206,11 @@ export async function fetchMapCameras() {
   return apiFetch('/map/cameras');
 }
 
+/** Subjects followed from camera to camera, each with its sightings in time order (lines on the map). */
+export async function fetchMapPaths(hours = 24) {
+  return apiFetch(`/map/paths?hours=${hours}`);
+}
+
 export async function fetchMapEvents(hours = 24, types = '') {
   const q = new URLSearchParams({ hours: String(hours) });
   if (types) q.set('types', types);

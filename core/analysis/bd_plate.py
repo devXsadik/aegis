@@ -67,6 +67,27 @@ for code, names in CITIES.items():
         _CITY_LOOKUP[unicodedata.normalize("NFC", n).upper().replace(" ", "").replace("'", "")] = code
 
 CITY_BN = {code: names[0] for code, names in CITIES.items()}
+# Latin city spellings, longest first: OCR output has its spaces removed ("DHAKAMETROGA123456").
+_LATIN_CITY = sorted(((k, v) for k, v in _CITY_LOOKUP.items() if k.isascii()), key=lambda kv: -len(kv[0]))
+
+
+def _split_glued(token: str):
+    """"DHAKAMETROGA" → ("DHAKA", True, "GA"); None when it does not start with a known city."""
+    for name, code in _LATIN_CITY:
+        if not token.startswith(name):
+            continue
+        rest, metro = token[len(name):], False
+        for word in ("METRO", "MET"):
+            if rest.startswith(word):
+                metro, rest = True, rest[len(word):]
+                break
+        if not rest:
+            return code, metro, None
+        if rest in CLASS_EN:
+            return code, metro, rest
+        if rest in CLASS_ALIASES:
+            return code, metro, CLASS_ALIASES[rest]
+    return None
 
 
 @dataclass(frozen=True)
@@ -155,6 +176,11 @@ def parse(text: str) -> Optional[Plate]:
             if tok.replace("'", "") in _CITY_LOOKUP:
                 city = _CITY_LOOKUP[tok.replace("'", "")]
                 break
+    if city is None and cls is None and joined.isascii() and joined:
+        glued = _split_glued(joined)                 # English OCR with the spaces gone
+        if glued:
+            city, glued_metro, cls = glued
+            metro = metro or glued_metro
     return Plate(city=city, metro=metro, cls=cls, series=series, number=number)
 
 

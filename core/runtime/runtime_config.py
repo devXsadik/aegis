@@ -15,6 +15,8 @@ LIMITS = {
     "face_tolerance": (0.35, 0.60),
     "loiter_seconds": (10, 900),
     "crowd_threshold": (2, 30),
+    "associate_suspicious_seconds": (30, 1800),
+    "associate_criminal_seconds": (60, 3600),
 }
 
 
@@ -51,8 +53,12 @@ def apply_runtime_config(pipeline, values: dict) -> dict:
             stage.face_recognizer.tolerance = clean["face_tolerance"]
         elif name == "behavior" and "crowd_threshold" in clean and stage.anomaly_detector is not None:
             stage.anomaly_detector.crowd_threshold = int(clean["crowd_threshold"])
-        elif name == "output" and "capture_scope" in values:
-            stage.capturer.include_suspicious = values["capture_scope"] == "suspicious"
+        elif name == "output":
+            if "capture_scope" in values:
+                stage.capturer.include_suspicious = values["capture_scope"] == "suspicious"
+            monitor = getattr(stage, "associates", None)
+            if monitor is not None and ("associate_suspicious_seconds" in clean or "associate_criminal_seconds" in clean):
+                monitor.set_times(clean.get("associate_suspicious_seconds"), clean.get("associate_criminal_seconds"))
     if "loiter_seconds" in clean:
         configure_behavior({"loiter_seconds": clean["loiter_seconds"]})
     return clean

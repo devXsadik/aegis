@@ -72,11 +72,20 @@ class StreamOverlay:
             if x2 - x1 < 4 or y2 - y1 < 4:
                 continue
             name = ctx.identities.get(tid, "Unknown")
+            contact = getattr(ctx, "associates", {}).get(tid)
             if tid in ctx.criminal_ids or tid in ctx.confirmed_weapons:
                 color = RED
-                label = f"WATCHLIST  {name}" if tid in ctx.criminal_ids else "ARMED"
+                if tid in ctx.criminal_ids:
+                    label = f"WATCHLIST  {name}"
+                else:
+                    kind = ctx.confirmed_weapons[tid].get("class_name") if isinstance(ctx.confirmed_weapons, dict) else None
+                    label = f"ARMED  {kind}" if kind and kind != "weapon" else "ARMED"
             elif tid in getattr(ctx, "tracked", ()):
                 color, label = RED, f"TRACKING  {ctx.tracked[tid].label}"
+            elif contact is not None:
+                m, sec = divmod(int(contact["seconds"]), 60)
+                color = RED if contact["level"] >= 2 else ORANGE
+                label = f"{'ASSOCIATE' if contact['level'] >= 2 else 'MET'}  {contact['subject']}  {m}:{sec:02d}"
             elif tid in ctx.suspicious_tracks:
                 color, label = ORANGE, "Person  suspicious"
             else:

@@ -171,11 +171,14 @@ async def enroll_person(
     if not any(r["status"] == "enrolled" for r in results):
         db.rollback()
         raise HTTPException(422, detail={"message": "No usable face found in any image", "results": results})
+    from backend.services.watchlist_gov import arm_enrolled_criminal
+    armed = arm_enrolled_criminal(person, user)
     _audit(db, user, "FACE_ENROLL", person.person_id,
            {"name": person.name, "category": category,
-            "enrolled": sum(r["status"] == "enrolled" for r in results)}, request)
+            "enrolled": sum(r["status"] == "enrolled" for r in results),
+            "watchlist_armed": armed}, request)
     db.commit()
-    return {"person": _serialize(db, [person])[0], "results": results}
+    return {"person": _serialize(db, [person])[0], "results": results, "watchlist_armed": armed}
 
 
 @router.get("/persons/{person_id}")
@@ -199,6 +202,9 @@ def update_person(person_id: str, body: PersonPatch, request: Request,
     _validate_meta(changes.get("category", p.category), changes.get("criminal_status", p.criminal_status))
     for k, v in changes.items():
         setattr(p, k, v)
+    from backend.services.watchlist_gov import arm_enrolled_criminal
+    if arm_enrolled_criminal(p, user):
+        changes["watchlist_armed"] = True
     _audit(db, user, "FACE_UPDATE", p.person_id, changes, request)
     db.commit()
     return _serialize(db, [p])[0]

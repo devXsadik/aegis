@@ -6,8 +6,8 @@ of the last `window` processed frames. Before that, WeaponScreen drops hits that
 are tiny, or not in anyone's hand and not confident enough.
 """
 
-from collections import defaultdict, deque
-from typing import Iterable, Optional
+from collections import Counter, defaultdict, deque
+from typing import Iterable, List, Optional
 
 UNASSIGNED = -1
 
@@ -44,22 +44,95 @@ def associate(weapon_detections: Iterable[dict], tracks, min_overlap: float = 0.
 
 
 class WeaponConfirmer:
+    """A weapon alert needs hits in `min_hits` of the last `window` processed frames.
+
+    The model often names the same object differently from frame to frame (churi / boti / ramda):
+    the confirmed detection carries the class seen most often in the window (`class_name`), with
+    `class_votes`, so the alert names what was seen most, not whatever the last frame said."""
+
     def __init__(self, window: int = 5, min_hits: int = 3):
         self.window = window
         self.min_hits = min_hits
         self._hist = defaultdict(lambda: deque(maxlen=window))
+        self._classes = defaultdict(lambda: deque(maxlen=window))
 
     def update(self, assigned: dict) -> set:
         """Feed one processed frame; return keys confirmed on this frame."""
         for key in set(self._hist) | set(assigned):
             self._hist[key].append(key in assigned)
+            hit = assigned.get(key)
+            self._classes[key].append(hit.get("class_name") if isinstance(hit, dict) else None)
         confirmed = {
             k for k, h in self._hist.items()
             if k in assigned and sum(h) >= self.min_hits
         }
         for k in [k for k, h in self._hist.items() if not any(h)]:
             del self._hist[k]
+            self._classes.pop(k, None)
         return confirmed
+
+    def dominant_class(self, key) -> Optional[str]:
+        votes = Counter(c for c in self._classes.get(key, ()) if c)
+        return votes.most_common(1)[0][0] if votes else None
+
+    def confirmed_detection(self, key, hit: dict) -> dict:
+        """`hit` with the window's majority class (the raw class of this frame kept as `frame_class`)."""
+        votes = Counter(c for c in self._classes.get(key, ()) if c)
+        best = votes.most_common(1)[0][0] if votes else hit.get("class_name")
+        return {**hit, "frame_class": hit.get("class_name"), "class_name": best, "class_votes": dict(votes)}
+
+
+class StaticObjectFilter:
+    """Scene fixtures the model keeps calling a weapon: a rod leaning on a wall, a hanging coat, a
+    machete-shaped shadow. A real weapon nobody holds does not stay perfectly still in the same
+    spot for minutes while everybody ignores it; a fixture does.
+
+    Hits that are not in anyone's hand are remembered by position. A spot hit again and again
+    without moving for `still_seconds` becomes a fixture: later unheld hits there are dropped
+    (held ones never are: someone picking the object up is exactly what must alert). A fixture not
+    hit for `forget_seconds` is forgotten (it was moved, or the light changed)."""
+
+    def __init__(self, still_seconds: float = 20.0, forget_seconds: float = 600.0, same_spot_iou: float = 0.6):
+        self.still_seconds = still_seconds
+        self.forget_seconds = forget_seconds
+        self.same_spot_iou = same_spot_iou
+        self._spots: List[dict] = []             # {"bbox", "first", "last", "fixture"}
+
+    @staticmethod
+    def _iou(a, b) -> float:
+        ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+        iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+        inter = ix * iy
+        union = _area(a) + _area(b) - inter
+        return inter / union if union > 0 else 0.0
+
+    def _spot(self, bbox) -> Optional[dict]:
+        best = max(self._spots, key=lambda sp: self._iou(sp["bbox"], bbox), default=None)
+        return best if best is not None and self._iou(best["bbox"], bbox) >= self.same_spot_iou else None
+
+    def filter(self, kept: dict, now: float) -> dict:
+        """`kept` from WeaponScreen.screen → the same without hits on known fixtures."""
+        self._spots = [sp for sp in self._spots if now - sp["last"] <= self.forget_seconds]
+        out = {}
+        for key, w in kept.items():
+            if w.get("held") is True:
+                out[key] = w
+                continue
+            sp = self._spot(w["bbox"])
+            if sp is None:
+                self._spots.append({"bbox": tuple(w["bbox"]), "first": now, "last": now, "fixture": False})
+                out[key] = w
+                continue
+            sp["last"] = now
+            if now - sp["first"] >= self.still_seconds:
+                sp["fixture"] = True
+            if not sp["fixture"]:
+                out[key] = w
+        return out
+
+    @property
+    def fixtures(self) -> List[tuple]:
+        return [sp["bbox"] for sp in self._spots if sp["fixture"]]
 
 
 WRISTS = ("left_wrist", "right_wrist")
@@ -86,6 +159,27 @@ def held_in_hand(weapon_bbox, person_bbox, kpts: Optional[dict], reach: float = 
 
 def _area(b) -> float:
     return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
+
+
+SHOULDERS = ("left_shoulder", "right_shoulder")
+
+
+def raised_weapon(weapon_bbox, person_bbox, kpts: Optional[dict], reach: float = 0.25) -> bool:
+    """A wrist holding the weapon is above the shoulders: arm raised to strike or aim. The
+    threatening posture is worth saying in the alert (the operator judges urgency from it)."""
+    if not kpts:
+        return False
+    shoulders = [kpts[s][1] for s in SHOULDERS if s in kpts]
+    if not shoulders:
+        return False
+    limit = reach * max(1, person_bbox[3] - person_bbox[1])
+    top = min(shoulders)
+    for w in WRISTS:
+        if w in kpts:
+            x, y = kpts[w][:2]
+            if y < top and _gap((x, y), weapon_bbox) <= limit:
+                return True
+    return False
 
 
 class WeaponScreen:
@@ -145,11 +239,12 @@ class WeaponScreen:
         for key, w in assigned.items():
             if key != UNASSIGNED and not self.fits_person(w, boxes[key]):
                 continue
-            held = (None if key == UNASSIGNED
-                    else held_in_hand(w["bbox"], boxes[key], (poses or {}).get(key, {}).get("kpts"), self.reach))
+            kpts = (poses or {}).get(key, {}).get("kpts") if key != UNASSIGNED else None
+            held = None if key == UNASSIGNED else held_in_hand(w["bbox"], boxes[key], kpts, self.reach)
             need = (0.0 if held is True
                     else self.unknown_min_score if (held is None and key != UNASSIGNED)
                     else self.unheld_min_score)
             if w["score"] >= need:
-                kept[key] = {**w, "held": held}
+                raised = bool(held) and raised_weapon(w["bbox"], boxes[key], kpts, self.reach)
+                kept[key] = {**w, "held": held, "raised": raised}
         return kept

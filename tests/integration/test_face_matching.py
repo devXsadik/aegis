@@ -1,5 +1,6 @@
 """Face watchlist matching: thresholds, approved entries only, nothing kept for non-matches,
 quality gate, side-by-side data on the alert, and the dlib / ArcFace spaces never mixing."""
+import os
 import base64
 import json
 import uuid
@@ -21,7 +22,7 @@ from tests.watch_helpers import approved
 
 client = TestClient(app)
 RUN = uuid.uuid4().hex[:6]
-KEY = {"X-Internal-Key": "test-internal-key-for-ci"}
+KEY = {"X-Internal-Key": os.environ["INTERNAL_API_KEY"]}
 MODEL = "test-arc-1"
 
 

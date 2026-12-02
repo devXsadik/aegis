@@ -268,7 +268,7 @@ export function Triage({ ctx }) {
   const { push: toast } = useToast()
   const [ask, confirmDialog] = useConfirm()
   const canAct = can(ctx.me?.role, 'triage.act')
-  const [queue, setQueue] = useState('review')
+  const [queue, setQueue] = useState('open')   // all live alerts; 'review' is criminal/vehicle confirm-only
   const [items, setItems] = useState([])
   const [loaded, setLoaded] = useState(false)
   const [selectedId, setSelectedId] = useState(null)

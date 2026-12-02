@@ -34,3 +34,19 @@ test('command map lists the target, its lookout and camera status', async ({ pag
   await expect(page.getByText(/1 on lookout/)).toBeVisible()
   await page.screenshot({ path: 'test-results/command-map.png' })
 })
+
+// The operations map draws a followed subject as a line from camera to camera, in the order seen.
+test('operations map shows a subject path with its stops in order', async ({ page }) => {
+  await signIn(page, 'e2e_supervisor')
+  await page.goto('/#/map')
+  const row = page.getByRole('button', { name: /V-E2E/ })
+  await expect(row).toContainText('Main gate → Lab gate')
+  await row.click()
+  const stops = page.locator('.path-stops li')
+  await expect(stops).toHaveCount(2)
+  await expect(stops.nth(0)).toContainText('1. Main gate')
+  await expect(stops.nth(1)).toContainText('2. Lab gate')
+  await expect(page.locator('.ops-stop')).toHaveCount(2)          // numbered pins on the map
+  await expect(page.locator('.ops-arrow')).toHaveCount(1)         // one leg, one direction arrow
+  await page.screenshot({ path: 'test-results/map-paths.png' })
+})

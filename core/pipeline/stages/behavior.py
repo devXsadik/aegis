@@ -22,7 +22,8 @@ class BehaviorStage(PipelineStage):
     def __init__(self, pose_analyzer=None, anomaly_detector=None,
                  anpr=None, plate_db=None, fall_detector=None, action_recognizer=None,
                  pose_every_n: int = 2, anpr_every_n: int = 3, enabled: bool = True, fight_detector=None,
-                 wrong_way=None, abandoned=None, crowd_surge=None):
+                 wrong_way=None, abandoned=None, crowd_surge=None,
+                 anpr_min_vehicle_px: int = 80, anpr_max_reads: int = 2):
         super().__init__(name="behavior", enabled=enabled)
         self.pose_analyzer = pose_analyzer
         self.anomaly_detector = anomaly_detector
@@ -40,6 +41,10 @@ class BehaviorStage(PipelineStage):
         self._frames = 0
         self._last_poses = {}
         self.anpr_every_n = max(1, anpr_every_n)
+        # A plate on a vehicle narrower than this is a few pixels: OCR only invents text there.
+        self.anpr_min_vehicle_px = anpr_min_vehicle_px
+        # OCR is the slowest step: at most this many reads per frame, nearest (largest) vehicles first.
+        self.anpr_max_reads = max(1, anpr_max_reads)
         self.plate_voter = PlateVoter()
         self._plates = {}                    # vehicle track id → confirmed plate
         self._plates_logged = set()
@@ -164,12 +169,15 @@ class BehaviorStage(PipelineStage):
         for tid in [k for k in self._plates if k not in boxes]:
             del self._plates[tid]
 
-        for v in ctx.vehicle_detections:
+        reads_left = self.anpr_max_reads
+        for v in sorted(ctx.vehicle_detections, key=lambda d: -(d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1])):
             vx1, vy1, vx2, vy2 = v["bbox"]
             tid = max(boxes, key=lambda k: overlap_ratio(v["bbox"], boxes[k]), default=None)
             if tid is None or overlap_ratio(v["bbox"], boxes[tid]) < 0.5:
                 continue                     # no stable track yet: nothing to vote on
-            if tid not in self._plates and self._frames % self.anpr_every_n == 0:
+            if (tid not in self._plates and self._frames % self.anpr_every_n == 0 and reads_left > 0
+                    and vx2 - vx1 >= self.anpr_min_vehicle_px):
+                reads_left -= 1
                 vehicle_roi = ctx.frame[vy1:vy2, vx1:vx2]
                 if vehicle_roi.size == 0:
                     continue
@@ -181,12 +189,20 @@ class BehaviorStage(PipelineStage):
                 best = max(reads, key=lambda r: r["confidence"], default=None)
                 self.plate_voter.add(tid, best["plate_number"] if best else None)
                 number = self.plate_voter.confirmed(tid)
-                if number and best and best["plate_number"] == number:
+                if number and best:          # this frame's read places the box (the text may be fused)
                     w, h = max(1, vx2 - vx1), max(1, vy2 - vy1)
                     px1, py1, px2, py2 = best["bbox"]
+                    hit = None
+                    if self.plate_db:
+                        try:
+                            hit = self.plate_db.match(number) if hasattr(self.plate_db, "match") \
+                                else (("exact", number) if self.plate_db.is_watchlisted(number) else None)
+                        except Exception as e:
+                            logger.warning(f"Plate watchlist check failed: {e}")
                     self._plates[tid] = {
                         "plate_number": number, "confidence": best["confidence"],
                         "rel": (px1 / w, py1 / h, px2 / w, py2 / h),   # follows the vehicle as it moves
+                        "match": hit,                                  # checked once per confirmed plate
                     }
             plate = self._plates.get(tid)
             if plate is None:
@@ -199,9 +215,11 @@ class BehaviorStage(PipelineStage):
                 "vehicle_bbox": v["bbox"], "track_id": tid,
             }
             ctx.plate_detections.append(out)
-            if self.plate_db and self.plate_db.is_watchlisted(out["plate_number"]):
-                ctx.watchlisted_plates.append(out)
+            if plate.get("match"):
+                how, listed = plate["match"]
+                ctx.watchlisted_plates.append({**out, "match": how, "listed": listed})
                 if tid not in self._plates_logged:
                     self._plates_logged.add(tid)
-                    logger.warning(f"WATCHLISTED PLATE: {out['plate_number']}")
+                    logger.warning(f"WATCHLISTED PLATE ({how}): {out['plate_number']}"
+                                   + (f" ~ {listed}" if how != "exact" else ""))
         self._plates_logged &= set(boxes)

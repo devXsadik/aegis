@@ -213,8 +213,9 @@ def command_map(jurisdiction_id: Optional[int] = None, hours: float = 2.0, db: S
         h = camera_health(c, beats.get(c.camera_id))
         cam_rows.append({**h, "fov": c.fov, "road_name": c.road_name, "on_lookout": c.camera_id in lookout})
     track_rows = []
+    cam_by_id = {c.camera_id: c for c in cams}
     for t in db.query(CrossCameraTrack).filter(CrossCameraTrack.status == "active").order_by(CrossCameraTrack.id.desc()).limit(50):
-        pts = tracking.trail(db, t.incident_id) if t.incident_id else []
+        pts = tracking.track_trail(t, cam_by_id)       # this target's own hops (incident or not)
         if keep is not None and not any(p["camera_id"] in keep for p in pts):
             continue
         b = (db.query(Bolo).filter(Bolo.cross_track_id == t.id, Bolo.status == "active").order_by(Bolo.id.desc()).first())

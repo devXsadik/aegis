@@ -16,7 +16,8 @@ from core.pipeline.stages import (
 from utils.system import logger
 from utils.live_names import live_criminal_names
 from core.analysis.behavior import configure_behavior
-from core.analysis.weapon_confirm import WeaponConfirmer, WeaponScreen
+from core.analysis.association import AssociateMonitor
+from core.analysis.weapon_confirm import StaticObjectFilter, WeaponConfirmer, WeaponScreen
 from utils.config import model_path, model_setting, vehicle_mode
 
 
@@ -94,6 +95,10 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
                     crop_size=int(weapon_opts.get("crop_size", 640)),
                     max_crops=int(weapon_opts.get("max_crops", 4)),
                     min_person_px=int(weapon_opts.get("min_person_px", 40)),
+                    hand_crops=bool(weapon_opts.get("hand_crops", False)),
+                    hand_crop_size=int(weapon_opts.get("hand_crop_size", 320)),
+                    max_hand_crops=int(weapon_opts.get("max_hand_crops", 4)),
+                    tiles=int(weapon_opts.get("tiles", 0)),
                 ),
             )
             logger.info(f"Weapon detector: ENABLED ({weapon_detector.mode})")
@@ -224,14 +229,15 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
                                         ab_cfg.get("owner_radius", 0.12)) if ab_cfg.get("enabled", False) else None
     crowd_surge = CrowdSurgeDetector(cs_cfg.get("window_seconds", 60), cs_cfg.get("min_people", 10),
                                      cs_cfg.get("factor", 2.0)) if cs_cfg.get("enabled", False) else None
-    pipeline.add_stage(DetectionStage(
+    detection_stage = DetectionStage(
         human_detector=human_detector,
         vehicle_detector=vehicle_detector,
         weapon_detector=weapon_detector,
         fire_detector=fire_detector,
         vehicles_from_people=mode == "fast",
         bags=abandoned is not None,
-    ))
+    )
+    pipeline.add_stage(detection_stage)
     pipeline.add_stage(TrackingStage(
         human_tracker=human_tracker,
         vehicle_tracker=vehicle_tracker,
@@ -242,7 +248,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
         criminal_names=criminal_names,
         rerecognize_every=cfg.get("rerecognize_every", 30),
     ))
-    pipeline.add_stage(BehaviorStage(
+    behavior_stage = BehaviorStage(
         pose_analyzer=pose_analyzer,
         anomaly_detector=anomaly_detector,
         anpr=anpr,
@@ -254,7 +260,11 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
         crowd_surge=crowd_surge,
         pose_every_n=pose_cfg.get("every_n_frames", 2),
         anpr_every_n=anpr_cfg.get("every_n_frames", 3),
-    ))
+        anpr_min_vehicle_px=int(anpr_cfg.get("min_vehicle_px", 80)),
+        anpr_max_reads=int(anpr_cfg.get("max_reads_per_frame", 2)),
+    )
+    pipeline.add_stage(behavior_stage)
+    detection_stage.pose_source = behavior_stage       # wrists for the weapon model's hand crops
     pipeline.add_stage(AnalyticsStage())
     weapon_cfg = cfg.get("weapon") or {}
     pipeline.add_stage(OutputStage(
@@ -274,6 +284,9 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
         ),
         weapon_confirmer=WeaponConfirmer(window=int(weapon_cfg.get("confirm_window", 6)),
                                          min_hits=int(weapon_cfg.get("confirm_hits", 4))),
+        static_filter=StaticObjectFilter(still_seconds=float(weapon_cfg.get("fixture_still_seconds", 20)),
+                                         forget_seconds=float(weapon_cfg.get("fixture_forget_seconds", 600))),
+        associates=AssociateMonitor.from_config(cfg.get("association")),
         ptz_follow=bool((cfg.get("ptz_follow") or {}).get("enabled", True)),
     ))
 

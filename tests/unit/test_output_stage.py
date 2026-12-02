@@ -155,3 +155,101 @@ def test_watchlisted_plate_alerts_and_other_plates_are_stored_once(stage):
         stage.process(ctx(vehicle_detections=[car], plate_detections=[other]))
     output_mod.publish_vehicle_detection.assert_called_once()
     assert output_mod.publish_vehicle_detection.call_args.kwargs["vehicle_type"] == "car"
+
+
+# ——— weapon: kind, posture, fixtures ———
+
+def test_weapon_alert_names_the_kind_seen_most_and_a_raised_arm(stage):
+    now = time.time()
+    # image y grows downwards: the wrist (y 80) is above the shoulders (y 110), the blade in that hand
+    raised = {7: {"kpts": {"right_wrist": (165, 80, 0.9), "left_shoulder": (130, 110, 0.9),
+                           "right_shoulder": (170, 110, 0.9)}}}
+    names = ["churi", "boti", "churi", "churi"]
+    for i, name in enumerate(names):
+        w = {**_weapon((150, 55, 180, 95)), "class_name": name}
+        stage.process(ctx(now + i, tracks=[Track(7)], weapon_detections=[w], poses=raised))
+    (a,) = sent(stage)
+    assert "blade (churi)" in a["message"] and "RAISED" in a["message"] and "(in hand)" in a["message"]
+    assert a["weapon_class"] == "churi" and a["target_key"] == "armed:gate_1:7"
+
+
+def test_firearm_is_spelled_out(stage):
+    now = time.time()
+    for i in range(4):
+        w = {**_weapon(), "class_name": "pistol"}
+        stage.process(ctx(now + i, tracks=[Track(7)], weapon_detections=[w], poses=_hand_at(160, 200)))
+    assert "FIREARM (pistol)" in sent(stage)[0]["message"]
+
+
+def test_a_weapon_shaped_fixture_nobody_holds_alerts_once_then_stays_quiet(stage):
+    """A rod leaning on the wall: the first confirmation alerts (could be real), but once it has sat
+    still in the same spot for the fixture time it is part of the scene."""
+    now = time.time()
+    rod = {**_weapon((500, 300, 520, 440), 0.9), "class_name": "rod"}
+    for i in range(30):                                      # 30 s, one frame a second
+        stage.notifications._last_alarm.clear()               # every frame would be allowed to alert
+        stage.process(ctx(now + i, weapon_detections=[rod]))
+    times = [i for i, a in enumerate(sent(stage)) if a["alert_type"] == "WEAPON_DETECTED"]
+    assert 1 <= len(times) <= 20                              # alerted while new, not after 20 s
+    before = len(times)
+    for i in range(30, 40):
+        stage.notifications._last_alarm.clear()
+        stage.process(ctx(now + i, weapon_detections=[rod]))
+    assert len([a for a in sent(stage) if a["alert_type"] == "WEAPON_DETECTED"]) == before
+
+
+def test_a_fixture_picked_up_alerts_again(stage):
+    now = time.time()
+    rod = {**_weapon((150, 150, 180, 190), 0.9), "class_name": "rod"}
+    for i in range(25):
+        stage.process(ctx(now + i, weapon_detections=[rod]))
+    stage.dispatch.reset_mock()
+    stage.notifications._last_alarm.clear()
+    for i in range(25, 30):                                  # someone holds it now
+        stage.process(ctx(now + i, tracks=[Track(7)], weapon_detections=[rod], poses=_hand_at(160, 170)))
+    assert any(a["alert_type"] == "WEAPON_DETECTED" and a["track_id"] == 7 for a in sent(stage))
+
+
+# ——— meeting a watchlisted person ———
+
+class RecordingCrossCamera(NoCrossCamera):
+    def __init__(self):
+        self.calls = []
+
+    def step(self, camera_id, location, now, frame, subjects, others):
+        self.calls.append(([s[2] for s in subjects], [o[0] for o in others]))
+        return {}
+
+
+def test_time_next_to_a_watchlisted_person_raises_suspicious_then_criminal(stage):
+    from core.analysis.association import AssociateMonitor
+    stage.associates = AssociateMonitor(suspicious_seconds=4, criminal_seconds=8)
+    stage.cross_camera = RecordingCrossCamera()
+    stage.notifications.alarm_interval = 0
+    now = time.time()
+    tracks = [Track(1, (100, 100, 160, 300)), Track(2, (180, 105, 240, 302))]
+    out = None
+    for i in range(20):                                      # 10 s side by side
+        out = stage.process(ctx(now + i * 0.5, tracks=tracks, criminal_ids={1}, identities={1: "P-001"}))
+    types = [a["alert_type"] for a in sent(stage)]
+    assert "ASSOCIATE_SUSPICIOUS" in types and "ASSOCIATE_CRIMINAL" in types
+    crit = [a for a in sent(stage) if a["alert_type"] == "ASSOCIATE_CRIMINAL"][-1]
+    assert crit["severity"] == "critical" and crit["track_id"] == 2
+    assert crit["target_key"] == "assoc:gate_1:2" and crit["target_label"] == "Associate of P-001"
+    assert "CRIMINAL ASSOCIATE" in crit["message"] and "with P-001 for" in crit["message"]
+    # Once a criminal associate, they are followed like the subject (here and on other cameras).
+    keys, others = stage.cross_camera.calls[-1]
+    assert "assoc:gate_1:2" in keys and 2 not in others
+    assert out.associates[2]["level"] == 2
+    assert stage.capturer.capture.call_args.kwargs["alert_type"] == "ASSOCIATE_CRIMINAL"
+
+
+def test_runtime_config_changes_the_meeting_times(stage):
+    from types import SimpleNamespace as NS
+    from core.runtime.runtime_config import apply_runtime_config
+    pipe = NS(stages=[stage])
+    applied = apply_runtime_config(pipe, {"associate_suspicious_seconds": 60, "associate_criminal_seconds": 180})
+    assert applied == {"associate_suspicious_seconds": 60.0, "associate_criminal_seconds": 180.0}
+    assert (stage.associates.suspicious_seconds, stage.associates.criminal_seconds) == (60, 180)
+    apply_runtime_config(pipe, {"associate_suspicious_seconds": 5})        # out of range: ignored
+    assert stage.associates.suspicious_seconds == 60

@@ -33,7 +33,7 @@ def _post_async(path: str, payload: dict) -> None:
                 f"{BACKEND_URL}{path}",
                 json=payload,
                 headers=_headers(),
-                timeout=5.0,
+                timeout=15.0,  # SQLite under load; 5s timed out and dropped criminal/weapon alerts
             )
             if resp.status_code >= 400:
                 logger.warning(f"Backend {path} returned {resp.status_code}: {resp.text[:200]}")
@@ -57,8 +57,14 @@ def dispatch_alert(
     camera_lng: Optional[float] = None,
     zone: Optional[str] = None,
     confidence: Optional[float] = None,
+    target_key: Optional[str] = None,
+    target_label: Optional[str] = None,
+    weapon_class: Optional[str] = None,
 ) -> None:
-    """One call → DB + audit + WebSocket + webhooks + dashboard (all cameras)."""
+    """One call → DB + audit + WebSocket + webhooks + dashboard (all cameras).
+
+    `target_key` names who is being followed (core/tracking/cross_camera.py): the backend joins the
+    sightings of one subject on different cameras into one track — one line on the maps."""
     if not AUTO_ALERTS_ENABLED:
         return
     _post_async(
@@ -77,6 +83,9 @@ def dispatch_alert(
             "camera_lng": camera_lng,
             "zone": zone,
             "confidence": confidence,
+            "target_key": target_key,
+            "target_label": target_label,
+            "weapon_class": weapon_class,
         },
     )
 

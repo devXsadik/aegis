@@ -65,9 +65,41 @@ def live_models_dir() -> Path:
 
 # ——— review queue ———
 
+WEAPON_NEGATIVES_PER_ALERT = 3
+
+
+def weapon_negatives(db: Session, alert, user_id: Optional[int], note: Optional[str]) -> List[ReviewQueueItem]:
+    """An operator rejected a weapon alert as a FALSE DETECTION (a phone, an umbrella, a tool): its
+    capture stills go to the review queue. Added to a weapon dataset they carry no boxes, so the
+    export makes them "no weapon here" images — the hard negatives that teach the model what it
+    keeps mistaking for a weapon on THESE cameras (training/configs/weapon_neg.yaml). A drill, a
+    duplicate or a known person is not a false detection and adds nothing."""
+    from backend.models.capture import AlertCapture
+    if alert.alert_type != "WEAPON_DETECTED" or not (note or "").startswith("false_detection"):
+        return []
+    try:
+        d = json.loads(alert.details or "{}")
+    except ValueError:
+        d = {}
+    predicted = (d.get("weapon_class") if isinstance(d, dict) else None) or "weapon"
+    items = []
+    for c in (db.query(AlertCapture).filter(AlertCapture.alert_id == alert.id)
+              .order_by(AlertCapture.id).limit(WEAPON_NEGATIVES_PER_ALERT)):
+        item = ReviewQueueItem(kind="weapon", reason="false_weapon", field="weapon", predicted=predicted[:80],
+                               note=note, alert_id=alert.id, crop=c.image_data, crop_encrypted=bool(c.encrypted),
+                               score=c.confidence, created_by=user_id)
+        db.add(item)
+        items.append(item)
+    return items
+
+
 def from_rejected_alert(db: Session, alert, user_id: Optional[int], note: Optional[str]) -> Optional[ReviewQueueItem]:
-    """An operator rejected a face / vehicle match: keep the crop and what was predicted."""
+    """An operator rejected a face / vehicle match: keep the crop and what was predicted.
+    A weapon alert rejected as a false detection keeps its capture stills (weapon_negatives)."""
     from backend.models.detection import Detection
+    if alert.alert_type == "WEAPON_DETECTED":
+        found = weapon_negatives(db, alert, user_id, note)
+        return found[0] if found else None
     if alert.alert_type not in ("VEHICLE_MATCH", "FACE_MATCH", "LOOKOUT_MATCH"):
         return None
     try:

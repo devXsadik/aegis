@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { fovPolygon } from '../lib/mapGeo'
+import { fovPolygon, pathColors, pathStops, travelLabel } from '../lib/mapGeo'
 import { floorPlanImageUrl } from '../services/api'
 
 // Self-hosted tiles can be set at build time: VITE_MAP_TILES=https://tiles.example/{z}/{x}/{y}.png
@@ -14,6 +14,22 @@ const camIcon = (status, selected) => L.divIcon({
   iconSize: [22, 22], iconAnchor: [11, 11],
 })
 
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const clock = (ts) => { const d = new Date(/Z|[+-]\d\d:?\d\d$/.test(ts || '') ? ts : `${ts}Z`); return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
+
+// Stop pins sit up-left of the camera point, so the alert-count badge on the camera stays visible.
+const stopIcon = (n, color, { first, last, live }) => L.divIcon({
+  className: '',
+  html: `<div class="ops-stop${first ? ' ops-stop--first' : ''}${last ? ' ops-stop--last' : ''}${live ? ' ops-stop--live' : ''}" style="--c:${color}">${n}</div>`,
+  iconSize: [24, 24], iconAnchor: [30, 30],
+})
+
+const arrowIcon = (bearing, color) => L.divIcon({
+  className: '',
+  html: `<div class="ops-arrow" style="--c:${color};transform:rotate(${bearing.toFixed(0)}deg)">▲</div>`,
+  iconSize: [18, 18], iconAnchor: [9, 9],
+})
+
 const alertIcon = (g, fresh) => L.divIcon({
   className: '',
   html: `<div class="ops-alert${fresh ? ' ops-alert--pulse' : ''}" style="--c:${SEV_COLOR[g.severity] || SEV_COLOR.low}">${g.events.length}</div>`,
@@ -24,15 +40,16 @@ export function OpsMap({
   cameras, statusOf, groups, layers, selectedId, focus, editId, placingId,
   onSelectCamera, onSelectGroup, onMoveCamera, onPlace, fitKey,
   plans = [], planEditId = null, onPlanBounds, viewRef,
+  paths = [], selectedPathId = null, onSelectPath, fitPath = null,
 }) {
   const hostRef = useRef(null)
   const mapRef = useRef(null)
-  const layerRef = useRef({ cams: null, alerts: null, heat: null, fov: null, plans: null, planEdit: null })
+  const layerRef = useRef({ cams: null, alerts: null, heat: null, fov: null, plans: null, planEdit: null, paths: null })
   const cbRef = useRef({})
   const tiles = useRef({ ok: 0, err: 0 })
   const [offline, setOffline] = useState(false)
 
-  useEffect(() => { cbRef.current = { onSelectCamera, onSelectGroup, onMoveCamera, onPlace, onPlanBounds } })
+  useEffect(() => { cbRef.current = { onSelectCamera, onSelectGroup, onMoveCamera, onPlace, onPlanBounds, onSelectPath } })
 
   // create the map once
   useEffect(() => {
@@ -45,6 +62,7 @@ export function OpsMap({
     lr.planEdit = L.layerGroup().addTo(map)
     lr.heat = L.layerGroup().addTo(map)
     lr.fov = L.layerGroup().addTo(map)
+    lr.paths = L.layerGroup().addTo(map)          // lines under the camera markers, stops above them
     lr.cams = L.layerGroup().addTo(map)
     lr.alerts = L.layerGroup().addTo(map)
     map.on('click', (e) => cbRef.current.onPlace?.(e.latlng.lat, e.latlng.lng))
@@ -101,6 +119,59 @@ export function OpsMap({
       }
     })
   }, [cameras, statusOf, selectedId, editId, layers.coverage])
+
+  // subjects followed from camera to camera: a line per subject, an arrow per leg (direction of
+  // travel), a numbered pin per camera in the order they were seen there
+  useEffect(() => {
+    const lr = layerRef.current
+    lr.paths.clearLayers()
+    if (!layers.paths) return
+    const fresh = (ts) => Date.now() - new Date(/Z|[+-]\d\d:?\d\d$/.test(ts || '') ? ts : `${ts}Z`).getTime() < 5 * 60 * 1000
+    const colors = pathColors(paths)
+    paths.forEach((p) => {
+      const color = colors[p.id]
+      const { stops, legs } = pathStops(p.trail)
+      if (!stops.length) return
+      const sel = p.id === selectedPathId
+      const dim = selectedPathId != null && !sel
+      const pick = () => cbRef.current.onSelectPath?.(p.id)
+      legs.forEach((leg) => {
+        const line = L.polyline([[leg.from.lat, leg.from.lng], [leg.to.lat, leg.to.lng]], {
+          color, weight: sel ? 6 : 4, opacity: dim ? 0.3 : 0.9,
+          dashArray: p.status !== 'active' || !leg.consistent ? '8 8' : null,
+          className: p.status === 'active' && fresh(leg.to.at) ? 'ops-path--live' : '',
+        })
+        line.bindTooltip(`<b>${esc(p.label)}</b><br>${esc(leg.from.label)} → ${esc(leg.to.label)}`
+          + `${leg.seconds != null ? ` · ${travelLabel(leg.seconds)}` : ''}${leg.consistent ? '' : '<br>⚠ travel time implausible (two different people?)'}`, { sticky: true })
+        line.on('click', pick).addTo(lr.paths)
+        const t = 0.6
+        L.marker([leg.from.lat + (leg.to.lat - leg.from.lat) * t, leg.from.lng + (leg.to.lng - leg.from.lng) * t],
+          { icon: arrowIcon(leg.bearing, color), interactive: false, opacity: dim ? 0.3 : 1, zIndexOffset: 300 }).addTo(lr.paths)
+      })
+      stops.forEach((st, j) => {
+        const last = j === stops.length - 1
+        L.marker([st.lat, st.lng], {
+          icon: stopIcon(j + 1, color, { first: j === 0, last, live: last && p.status === 'active' && fresh(st.until) }),
+          zIndexOffset: 600 + (sel ? 100 : 0), opacity: dim ? 0.4 : 1,
+        })
+          .bindTooltip(`<b>${esc(p.label)}</b> · stop ${j + 1}<br>${esc(st.label)} · ${clock(st.at)}${st.until && st.until !== st.at ? `–${clock(st.until)}` : ''}`
+            + `${st.method ? `<br>by ${esc(st.method)}` : ''}${st.count > 1 ? ` · seen ${st.count}×` : ''}`, { direction: 'top', offset: [0, -10] })
+          .on('click', pick)
+          .addTo(lr.paths)
+      })
+    })
+  }, [paths, layers.paths, selectedPathId])
+
+  // zoom to a subject's whole path when it is picked in the list
+  useEffect(() => {
+    const map = mapRef.current
+    const p = fitPath && paths.find((x) => x.id === fitPath.id)
+    if (!map || !p) return
+    const pts = pathStops(p.trail).stops.map((s) => [s.lat, s.lng])
+    if (pts.length === 1) map.flyTo(pts[0], 17, { duration: 0.8 })
+    else if (pts.length > 1) map.flyToBounds(pts, { padding: [60, 60], maxZoom: 17, duration: 0.8 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitPath])
 
   // alerts + heat
   useEffect(() => {
