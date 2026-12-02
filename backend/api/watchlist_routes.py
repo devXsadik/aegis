@@ -405,9 +405,10 @@ def add_vehicle(body: VehicleIn, request: Request, db: Session = Depends(get_db)
         _gov_err(e)
     db.add(v)
     db.flush()
+    armed = gov.arm_vehicle_local(v, user)
     log_audit(db, user, "WATCHLIST_ADD", "watchlist_vehicle", v.ref,
               json.dumps({"plate": v.plate_canonical, "type": v.vehicle_type, "color": v.color_primary,
-                          "case_no": v.case_no}, ensure_ascii=False), request)
+                          "case_no": v.case_no, "auto_activated": armed}, ensure_ascii=False), request)
     db.commit()
     return _vehicle_out(db, v, _names(db, [v.requested_by]))
 

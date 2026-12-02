@@ -176,6 +176,66 @@ def sweep(db: Session) -> int:
 ADOPTED_KEY = "watchlist.legacy_adopted"
 
 
+def auto_activate_local() -> bool:
+    """Local / SQLite demos: Face Registry enroll must start alerting without a second person.
+
+    Production always requires pending → second-person approve (see submit/approve).
+    Override with WATCHLIST_AUTO_ACTIVATE=0/1.
+    """
+    flag = os.getenv("WATCHLIST_AUTO_ACTIVATE", "").lower()
+    if flag in {"1", "true", "yes"}:
+        return True
+    if flag in {"0", "false", "no"}:
+        return False
+    return os.getenv("ENVIRONMENT", "development").lower() != "production"
+
+
+def arm_enrolled_criminal(person: KnownPerson, user: Optional[User] = None) -> bool:
+    """If this Face Registry person should raise CRIMINAL_DETECTED, put them on the live list.
+
+    Returns True when the entry was changed. No-op when already active/pending, or when the
+    person is not an alertable criminal. Local: activates for LEGACY_DAYS (needs_review).
+    Production: leaves wl_status alone — operators must submit via the Watchlist page.
+    """
+    if person.category != "criminal" or (person.criminal_status or "") not in PERSON_ALERT_STATUSES:
+        return False
+    if person.wl_status in ("active", "pending"):
+        return False
+    if not auto_activate_local():
+        return False
+    now = utcnow()
+    person.wl_status = "active"
+    person.needs_review = True
+    person.case_no = person.case_no or "LOCAL-ENROLL"
+    person.issuing_authority = person.issuing_authority or "Local Face Registry"
+    person.legal_basis = person.legal_basis or (
+        "Auto-activated for local/dev enrollment — review or revoke before production use")
+    person.starts_at = person.starts_at or now
+    person.expires_at = person.expires_at or (now + timedelta(days=LEGACY_DAYS))
+    person.approved_at = now
+    if user is not None:
+        person.approved_by = user.id
+        person.requested_by = user.id
+        person.requested_at = now
+    return True
+
+
+def arm_vehicle_local(vehicle, user: Optional[User] = None) -> bool:
+    """Local/dev: promote a pending vehicle watchlist entry to active so plates alert immediately."""
+    if not auto_activate_local() or getattr(vehicle, "wl_status", None) == "active":
+        return False
+    if not (vehicle.starts_at and vehicle.expires_at and vehicle.case_no and vehicle.legal_basis
+            and vehicle.issuing_authority):
+        return False
+    now = utcnow()
+    vehicle.wl_status = "active"
+    vehicle.needs_review = True
+    vehicle.approved_at = now
+    if user is not None:
+        vehicle.approved_by = user.id
+    return True
+
+
 def adopt_legacy(db: Session) -> int:
     """ONE TIME, on the first start with governance: entries that existed before it keep alerting
     for LEGACY_DAYS, flagged for review. Never again afterwards — otherwise a criminal enrolled

@@ -33,7 +33,7 @@ def _post_async(path: str, payload: dict) -> None:
                 f"{BACKEND_URL}{path}",
                 json=payload,
                 headers=_headers(),
-                timeout=5.0,
+                timeout=15.0,  # SQLite under load; 5s timed out and dropped criminal/weapon alerts
             )
             if resp.status_code >= 400:
                 logger.warning(f"Backend {path} returned {resp.status_code}: {resp.text[:200]}")
