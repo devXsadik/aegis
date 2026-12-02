@@ -41,3 +41,19 @@ export function buildCamList(cameras = [], systemStatus, streamingCams = [], pow
     }
   }).sort((x, y) => (y.status === 'live') - (x.status === 'live') || x.name.localeCompare(y.name))
 }
+
+/** A webcam on the computer running the system (source "device:<id>" or an index), not a network camera. */
+export const isLocalDevice = (cam) => Boolean(cam?.is_local_device) || /^(device:|\d+$)/.test(String(cam?.rtsp_url ?? '').trim())
+
+/** Where a camera's map position came from, in words, and how much to trust it. */
+export function geoLabel(cam) {
+  if (cam?.lat == null || cam?.lng == null) return { text: 'No location', tone: 'warn' }
+  const acc = cam.geo_accuracy_m
+  switch (cam.geo_source) {
+    case 'manual': return { text: 'Set by hand', tone: 'ok' }
+    case 'device': return { text: `This computer's location${acc ? ` (±${acc < 1000 ? `${Math.round(acc)} m` : `${(acc / 1000).toFixed(1)} km`})` : ''}`, tone: acc != null && acc > 500 ? 'warn' : 'ok' }
+    case 'camera_ip': return { text: "Approximate: from the camera's IP (city-level)", tone: 'warn' }
+    case 'site_ip': return { text: "Approximate: from this site's internet IP (city-level)", tone: 'warn' }
+    default: return { text: 'Not verified (default position)', tone: 'danger' }
+  }
+}

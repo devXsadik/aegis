@@ -60,3 +60,7 @@ data/datasets/
 datasets/
 models/registry/
 evidence/items/
+
+# SQLite write-ahead files (live state of a running backend)
+*.db-wal
+*.db-shm

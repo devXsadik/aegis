@@ -1,4 +1,4 @@
-.PHONY: tour tour-reset webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy
+.PHONY: tour tour-reset police webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy
 
 setup:
 	./scripts/setup.sh
@@ -35,6 +35,9 @@ tour:
 
 tour-reset:
 	python scripts/seed_feature_tour.py --reset
+
+police:
+	python scripts/seed_police.py
 
 # ---- Docker (full stack: Postgres, Redis, API, AI pipeline, dashboard) ----
 docker-build:

@@ -3,8 +3,8 @@ cameras:
   name: Laptop Camera
   source: device:46435DF4-8948-46F7-875D-CA7BB6DF451A
   location: Local
-  lat: 23.8103
-  lng: 90.4125
+  lat: 23.710433
+  lng: 90.407441
   enabled: true
   started: false
   fps_limit: 8

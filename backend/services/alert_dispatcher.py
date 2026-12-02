@@ -298,7 +298,7 @@ async def dispatch_alert(
         officers, sms_sent = [], []
         if alert_type in officer_dispatch.OFFICER_ALERT_TYPES:
             try:
-                officers = officer_dispatch.officers_for_camera(db, camera_id)
+                officers, chosen_by = officer_dispatch.officers_for_alert(db, camera_id)
                 if officers and incident is not None:
                     from backend.services.incident_service import add_event
                     from backend.models.incident import IncidentAssignment
@@ -309,8 +309,10 @@ async def dispatch_alert(
                         if u.id not in have:
                             db.add(IncidentAssignment(incident_id=incident.id, user_id=u.id, state="assigned"))
                     add_event(db, incident, "ASSIGNED",
-                              f"Auto-assigned to {', '.join(u.username for u in officers)} (camera {camera_id})", "SYSTEM",
-                              camera_id=camera_id, payload={"officer_ids": [u.id for u in officers], "auto": True})
+                              f"Auto-assigned to {', '.join(u.username for u in officers)} "
+                              + (f"(camera {camera_id})" if chosen_by == "camera" else f"(nearest in area of camera {camera_id})"),
+                              "SYSTEM", camera_id=camera_id,
+                              payload={"officer_ids": [u.id for u in officers], "auto": True, "chosen_by": chosen_by})
                     db.commit()
                 if officers:
                     text = officer_dispatch.sms_text(alert_type, display_name or person_name, camera_name,
@@ -319,7 +321,7 @@ async def dispatch_alert(
                     sms_sent = await officer_dispatch.sms_officers(
                         officers, text, {"alert_id": alert.id, "camera_id": camera_id, "lat": camera_lat, "lng": camera_lng})
                 else:
-                    logger.warning(f"No police officer assigned to camera {camera_id}; alert not routed")
+                    logger.warning(f"No police officer assigned to or on duty near camera {camera_id}; alert not routed")
             except Exception as oe:  # noqa: BLE001
                 logger.warning(f"Officer dispatch failed: {oe}")
                 db.rollback()

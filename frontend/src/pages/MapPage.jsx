@@ -5,9 +5,11 @@ import { FloorPlansCard } from '../components/FloorPlansCard'
 import { PATH_COLORS, groupEvents, pathColors, pathStops, spreadCameras, travelLabel } from '../lib/mapGeo'
 import { eventGroup, eventLabel, GROUPS } from '../lib/events'
 import { parseTs } from '../lib/time'
+import { geoLabel, isLocalDevice } from '../lib/cameras'
+import { detectCameraLocation } from '../lib/geolocate'
 import { can } from '../lib/permissions'
 import { useToast } from '../components/Toast'
-import { fetchMapCameras, fetchMapEvents, fetchMapPaths, fetchCameraOfficerMap, fetchFloorPlans, updateCamera, updateFloorPlan } from '../services/api'
+import { fetchMapCameras, fetchMapEvents, fetchMapPaths, fetchMapPolice, fetchCameraOfficerMap, locateCamera, fetchFloorPlans, updateCamera, updateFloorPlan } from '../services/api'
 
 const RANGES = [
   { value: 1, label: '1h' },
@@ -28,8 +30,9 @@ export function MapPage({ ctx }) {
   const [loadError, setLoadError] = useState('')
   const [hours, setHours] = useState(24)
   const [groupsOn, setGroupsOn] = useState(() => new Set(MAP_GROUPS.map((g) => g.id).concat('other')))
-  const [layers, setLayers] = useState({ alerts: true, heat: false, coverage: true, plans: true, paths: true })
+  const [layers, setLayers] = useState({ alerts: true, heat: false, coverage: true, plans: true, paths: true, police: true })
   const [paths, setPaths] = useState([])
+  const [police, setPolice] = useState({ stations: [], officers: [] })
   const [selectedPath, setSelectedPath] = useState(null)
   const [fitPath, setFitPath] = useState(null)
   const [plans, setPlans] = useState([])
@@ -59,6 +62,7 @@ export function MapPage({ ctx }) {
       .then(([c, e, o]) => { setCameras(c); setEvents(e); setOfficers(o); setLoadError(''); setLoadedAt(Date.now()) })
       .catch((e) => setLoadError(e.message || 'Could not load map data'))
     fetchMapPaths(hours).then(setPaths).catch(() => setPaths([]))     // older APIs: no paths, map still works
+    fetchMapPolice().then(setPolice).catch(() => setPolice({ stations: [], officers: [] }))
   }, [hours])
 
   useEffect(() => {
@@ -110,7 +114,7 @@ export function MapPage({ ctx }) {
     : { id: cam?.camera_id, heading: cam?.heading ?? '', fov: cam?.fov ?? '', range_m: cam?.range_m ?? '' }
   const setCov = (next) => setCovDraft({ ...next, id: cam.camera_id })
 
-  const focusOn = (lat, lng) => setLocalFocus({ lat, lng, t: Date.now() })
+  const focusOn = useCallback((lat, lng) => setLocalFocus({ lat, lng, t: Date.now() }), [])
   const pickCamera = (id) => {
     setSelectedCam(id); setSelectedGroup(null)
     const c = located.find((x) => x.camera_id === id)
@@ -120,6 +124,11 @@ export function MapPage({ ctx }) {
     setSelectedGroup(key); setSelectedCam(null)
     const g = groups.find((x) => x.key === key)
     if (g) focusOn(g.lat, g.lng)
+  }
+  const pickOfficer = (o) => {
+    setSelectedCam(null); setSelectedGroup(null)
+    setLayers((l) => ({ ...l, police: true }))
+    if (o.lat != null) focusOn(o.lat, o.lng)
   }
 
   const savePosition = async (c, lat, lng) => {
@@ -144,6 +153,20 @@ export function MapPage({ ctx }) {
     if (ok) savePosition(c, Number(lat.toFixed(6)), Number(lng.toFixed(6)))
     else load()
   }
+  const [locating, setLocating] = useState(false)
+  const detectLocation = async (c) => {
+    setLocating(true)
+    try {
+      const { camera, note } = await detectCameraLocation(c, { locateCamera, isLocalDevice })
+      toast(`${c.name || c.camera_id}: ${geoLabel(camera).text}${note ? ` (${note})` : ''}`, note ? 'warn' : 'ok')
+      load(); ctx.reloadCameras?.()
+      if (camera.lat != null) focusOn(camera.lat, camera.lng)
+    } catch (e) {
+      toast(`Could not detect the location: ${e.message}`, 'danger')
+    } finally {
+      setLocating(false)
+    }
+  }
   const saveCoverage = async () => {
     const num = (v) => (v === '' || v == null ? null : Number(v))
     try {
@@ -157,6 +180,8 @@ export function MapPage({ ctx }) {
 
   const toggleGroup = (id) => setGroupsOn((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const toggleLayer = (k) => setLayers((l) => ({ ...l, [k]: !l[k] }))
+  const placedOfficers = police.officers.filter((o) => o.lat != null && o.lng != null)
+  const camName = (id) => cameras.find((c) => c.camera_id === id)?.name || id
   const filteredCams = cameras.filter((c) => `${c.name} ${c.camera_id} ${c.location || ''}`.toLowerCase().includes(search.toLowerCase()))
   const counts = {
     live: cameras.filter((c) => statusOf(c) === 'live').length,
@@ -179,6 +204,7 @@ export function MapPage({ ctx }) {
             <div className="chip-row" role="group" aria-label="Layers">
               <button type="button" className={`chip ${layers.alerts ? 'on' : ''}`} aria-pressed={layers.alerts} onClick={() => toggleLayer('alerts')}>Alerts</button>
               <button type="button" className={`chip ${layers.paths ? 'on' : ''}`} aria-pressed={layers.paths} onClick={() => toggleLayer('paths')}>Paths{paths.length ? ` (${paths.length})` : ''}</button>
+              <button type="button" className={`chip ${layers.police ? 'on' : ''}`} aria-pressed={layers.police} onClick={() => toggleLayer('police')}>Police{placedOfficers.length ? ` (${placedOfficers.length})` : ''}</button>
               <button type="button" className={`chip ${layers.heat ? 'on' : ''}`} aria-pressed={layers.heat} onClick={() => toggleLayer('heat')}>Heat</button>
               <button type="button" className={`chip ${layers.coverage ? 'on' : ''}`} aria-pressed={layers.coverage} onClick={() => toggleLayer('coverage')}>Coverage</button>
               {plans.length > 0 && <button type="button" className={`chip ${layers.plans ? 'on' : ''}`} aria-pressed={layers.plans} onClick={() => toggleLayer('plans')}>Floor plans</button>}
@@ -201,12 +227,16 @@ export function MapPage({ ctx }) {
             onSelectCamera={pickCamera} onSelectGroup={pickGroup} onMoveCamera={onMove} onPlace={onPlace}
             plans={layers.plans ? plans : []} planEditId={planEditId} onPlanBounds={onPlanBounds} viewRef={viewRef}
             paths={paths} selectedPathId={selectedPath} onSelectPath={pickPath} fitPath={fitPath}
+            police={layers.police ? { stations: police.stations, officers: placedOfficers } : null}
           />
           <div className="map-legend" style={{ marginTop: 10 }}>
             <span className="key"><span className="swatch" style={{ background: 'var(--ok)' }} /> Streaming</span>
             <span className="key"><span className="swatch" style={{ background: 'var(--warn)' }} /> Enabled, no signal</span>
             <span className="key"><span className="swatch" style={{ background: 'var(--text-3)' }} /> Off</span>
             <span className="key"><span className="swatch" style={{ background: 'var(--danger)' }} /> Alerts (number = count)</span>
+            {layers.police && police.officers.length > 0 && (
+              <span className="key"><span className="swatch" style={{ background: '#1e5bd8' }} /> Police officer (dashed line = assigned camera) · ★ station</span>
+            )}
             {paths.length > 0 && (
               <span className="key">
                 <span className="swatch swatch--line" style={{ background: PATH_COLORS.watchlist[0] }} /> Watchlist
@@ -248,12 +278,14 @@ export function MapPage({ ctx }) {
                 <div style={{ display: 'grid', gap: 8 }}>
                   <div className="row"><span>Status</span><Tag tone={{ live: 'ok', idle: 'warn', off: 'danger' }[statusOf(cam)]}>{{ live: 'Streaming', idle: 'Enabled, no signal', off: 'Off' }[statusOf(cam)]}</Tag></div>
                   <div className="row"><span>GPS</span><span className="mono">{cam.lat != null ? `${cam.lat.toFixed(5)}, ${cam.lng.toFixed(5)}` : 'not set'}</span></div>
+                  <div className="row"><span>Position from</span><span className={`geo-${geoLabel(cam).tone}`}>{geoLabel(cam).text}</span></div>
                   <div className="row"><span>Officer</span><span>{officerLine(cam.camera_id)}</span></div>
                   <div className="row"><span>Alerts in range</span><span>{camGroup ? camGroup.events.length : 0}</span></div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button className="btn btn-sm btn-primary" onClick={() => setPage('live')}>View live</button>
                     {isAdmin && <button className="btn btn-sm" onClick={() => { setPlacingId(cam.camera_id); setEditId(null) }}>{cam.lat != null ? 'Move (click map)' : 'Set location'}</button>}
                     {isAdmin && cam.lat != null && <button className="btn btn-sm" onClick={() => { setEditId(cam.camera_id); setPlacingId(null) }}>Drag to adjust</button>}
+                    {isAdmin && <button className="btn btn-sm" disabled={locating} onClick={() => detectLocation(cam)}>{locating ? 'Detecting…' : 'Detect location'}</button>}
                   </div>
                   {isAdmin && cam.lat != null && (
                     <fieldset className="ops-cov">
@@ -293,6 +325,24 @@ export function MapPage({ ctx }) {
                 </button>
               )
             })}
+          </Card>
+
+          <Card title="Police" sub={`${police.officers.length} officer(s) · ${police.stations.length} station(s) · criminal and weapon alerts page the camera's officers`}>
+            {police.officers.length === 0 && (
+              <Empty icon={Icons.users}>No police officers yet. Run <code>make police</code> to add officers for the laptop camera.</Empty>
+            )}
+            {police.officers.map((o) => (
+              <button key={o.id} type="button" className="row ops-camrow" onClick={() => pickOfficer(o)}>
+                <span style={{ textAlign: 'left', minWidth: 0 }}>
+                  <b>{o.rank ? `${o.rank} ` : ''}{o.name}</b>
+                  <span className="meta" style={{ display: 'block' }}>
+                    {o.station || 'no station'} · {o.cameras.length ? `covers ${o.cameras.map((id) => camName(id)).join(', ')}` : 'no camera assigned'}
+                    {o.location_source === 'station' ? ' · at station (no recent GPS)' : o.location_source ? '' : ' · no position'}
+                  </span>
+                </span>
+                <Tag tone={{ available: 'ok', on_duty: 'info', busy: 'warn' }[o.duty_status] || 'muted'}>{String(o.duty_status).replace('_', ' ')}</Tag>
+              </button>
+            ))}
           </Card>
 
           <Card title="Cameras" sub={`${counts.off} off · ${noGps.length} without location`}>

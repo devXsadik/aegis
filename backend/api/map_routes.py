@@ -1,6 +1,6 @@
 """Data for the operations map: every camera (with status) and recent alerts placed on it."""
 import json
-from datetime import timedelta
+from datetime import timedelta, timezone
 from typing import List, Optional
 
 import cv2
@@ -33,6 +33,9 @@ class CameraMapResponse(BaseModel):
     heading: Optional[float] = None
     fov: Optional[float] = None
     range_m: Optional[float] = None
+    geo_source: Optional[str] = None          # manual | device | camera_ip | site_ip | None (unverified)
+    geo_accuracy_m: Optional[float] = None
+    is_local_device: bool = False
 
     class Config:
         from_attributes = True
@@ -105,6 +108,50 @@ def get_map_paths(
     watchlisted vehicles): each with its sightings in time order, drawn as a line on the map."""
     from backend.services.tracking import recent_paths
     return recent_paths(db, hours=hours)
+
+
+@router.get("/police")
+def get_map_police(db: Session = Depends(get_db), user: User = Depends(operator_or_admin)):
+    """Police on the operations map: stations (thanas) and every active officer, placed by recent
+    GPS or else at their station, with the cameras each one is assigned to. No phone numbers."""
+    from backend.models.camera_officer import CameraOfficer
+    from backend.models.jurisdiction import Jurisdiction, OfficerProfile
+    from backend.services import geo
+    from backend.services.jurisdiction import OFFICER_ROLES
+
+    stations = []
+    for j in db.query(Jurisdiction).filter(Jurisdiction.level == "thana").order_by(Jurisdiction.name_en):
+        c = geo.centroid(j.geojson) if j.geojson else None
+        if c:
+            stations.append({"id": j.id, "name": j.name_en, "name_bn": j.name_bn, "lat": c[0], "lng": c[1]})
+    cams_by_user: dict = {}
+    for co in db.query(CameraOfficer).order_by(CameraOfficer.priority):
+        cams_by_user.setdefault(co.user_id, []).append(co.camera_id)
+    fresh = utcnow() - timedelta(hours=12)
+    officers = []
+    rows = (db.query(User, OfficerProfile).outerjoin(OfficerProfile, OfficerProfile.user_id == User.id)
+            .filter(User.is_active == True, User.role.in_(OFFICER_ROLES)).all())  # noqa: E712
+    for u, p in rows:
+        lat = lng = None
+        source = None
+        seen = p.last_seen_at if p else None
+        if seen is not None and seen.tzinfo is not None:      # utcnow() is naive UTC
+            seen = seen.astimezone(timezone.utc).replace(tzinfo=None)
+        if p and p.last_lat is not None and seen is not None and seen >= fresh:
+            lat, lng, source = p.last_lat, p.last_lng, "gps"
+        elif p and p.station and p.station.geojson:
+            c = geo.centroid(p.station.geojson)
+            if c:
+                lat, lng, source = c[0], c[1], "station"
+        officers.append({
+            "id": u.id, "name": (p.full_name if p and p.full_name else u.username), "username": u.username,
+            "rank": p.rank if p else None, "badge_no": p.badge_no if p else None,
+            "duty_status": p.duty_status if p else "off_duty",
+            "station": p.station.name_en if p and p.station else None,
+            "lat": lat, "lng": lng, "location_source": source, "seen": p.last_seen_at if p else None,
+            "cameras": cams_by_user.get(u.id, []),
+        })
+    return {"stations": stations, "officers": officers}
 
 
 # --- Floor plans ------------------------------------------------------------------------------

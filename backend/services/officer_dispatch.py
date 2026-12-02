@@ -1,7 +1,7 @@
 """Find the police officers assigned to a camera and alert them automatically."""
 import logging
 import os
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import httpx
 from sqlalchemy.orm import Session
@@ -25,6 +25,29 @@ def officers_for_camera(db: Session, camera_id: Optional[str]) -> List[User]:
             .filter(CameraOfficer.camera_id == camera_id, User.is_active == True, User.role == "police")  # noqa: E712
             .order_by(CameraOfficer.priority, CameraOfficer.id).all())
     return [u for _, u in rows]
+
+
+def nearest_area_officer(db: Session, camera_id: Optional[str]) -> List[User]:
+    """No officer is assigned to the camera: the best police officer of the area it lies in
+    (available / on duty, then soonest to arrive, then least busy). Empty when none qualifies."""
+    if not camera_id:
+        return []
+    from backend.services.jurisdiction import eligible_officers
+    for card in eligible_officers(db, camera_id=camera_id)["officers"]:
+        if card["out_of_area"] or card["role"] != "police" or card["duty_status"] not in ("available", "on_duty"):
+            continue
+        u = db.get(User, card["id"])
+        if u is not None:
+            return [u]
+    return []
+
+
+def officers_for_alert(db: Session, camera_id: Optional[str]) -> Tuple[List[User], str]:
+    """Who to page for an alert on this camera, and how they were chosen ("camera" | "area")."""
+    officers = officers_for_camera(db, camera_id)
+    if officers:
+        return officers, "camera"
+    return nearest_area_officer(db, camera_id), "area"
 
 
 def officer_summary(officers: List[User]) -> List[dict]:
