@@ -236,7 +236,11 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
         fire_detector=fire_detector,
         vehicles_from_people=mode == "fast",
         bags=abandoned is not None,
+        coco_knife_conf=(float((cfg.get("weapon") or {}).get("coco_knife_conf", 0.4))
+                         if (cfg.get("weapon") or {}).get("coco_knife", True) else None),
     )
+    if detection_stage.coco_knife_conf is not None:
+        logger.info(f"Weapon source: COCO knife from the person model (conf >= {detection_stage.coco_knife_conf})")
     pipeline.add_stage(detection_stage)
     pipeline.add_stage(TrackingStage(
         human_tracker=human_tracker,

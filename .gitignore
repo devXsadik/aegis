@@ -64,3 +64,6 @@ evidence/items/
 # SQLite write-ahead files (live state of a running backend)
 *.db-wal
 *.db-shm
+
+# run.sh / pipeline pid + single-instance lock
+.run/

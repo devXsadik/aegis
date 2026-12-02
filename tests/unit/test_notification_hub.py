@@ -46,3 +46,17 @@ class TestNotificationHub:
             assert "(in hand)" in msgs[0]
             assert "not in hand" in msgs[1]
             assert "hand" not in msgs[2]
+
+
+def test_weapon_alert_with_string_track_id_from_tracker():
+    """Trackers hand out string ids ("7"). Comparing one with 0 raised TypeError inside the output
+    stage, so a confirmed weapon never reached the dashboard and the frame's inference failed."""
+    from utils.alerts.notification_hub import track_number
+    hub = NotificationHub()
+    with patch("utils.alerts.notification_hub.dispatch_alert") as mock_dispatch:
+        hub.weapon_detected("Local", "laptop", "7", time.time(), weapon_class="churi", held=True)
+        kwargs = mock_dispatch.call_args[1]
+        assert kwargs["alert_type"] == "WEAPON_DETECTED" and kwargs["target_key"] == "armed:laptop:7"
+        hub.weapon_detected("Gate", "cam_9", "-1", time.time())
+        assert mock_dispatch.call_args[1]["target_key"] is None
+    assert [track_number(x) for x in ("3", 3, -1, None, "x")] == [3, 3, None, None, None]

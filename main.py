@@ -162,6 +162,13 @@ def main():
     args = parser.parse_args()
     base_dir = str(ROOT)
 
+    from utils.system.single_instance import ALREADY_RUNNING_EXIT, acquire
+    other = acquire(ROOT)
+    if other is not None:
+        logger.error(f"Another pipeline is already running (pid {other if other > 0 else '?'}): "
+                     "one camera, one database writer. Stop it first: make stop")
+        sys.exit(ALREADY_RUNNING_EXIT)
+
     cfg = load_yaml(str(CONFIG_YAML))
 
     for d in ["criminals", "weapons", "suspicious"]:

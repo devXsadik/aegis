@@ -97,6 +97,12 @@ weapon:
   #   person_crop  each person cut out and enlarged to crop_size (weapons in hands at CCTV distance)
   #   both         full frame + person crops (default; one batched pass, ~1 + max_crops images)
   mode: full                       # switch to both only with a model trained on person crops (weapon_cctv.yaml)
+  # Second weapon source: the person model (COCO) also reports "knife" in the same pass, at no
+  # extra cost. Learnt from many real photos of knives in hands, so it catches blades our small
+  # weapon dataset misses (5 of 13 held-out weapon photos at 0.38-0.87; nothing fired on 20 synthetic
+  # CCTV frames, so it does not help with tiny far-away blades). Blades only, no firearms. Same screening + 4-of-6 confirmation as the weapon model.
+  coco_knife: true
+  coco_knife_conf: 0.4
   crop_size: 640
   max_crops: 4                     # people looked at closely per frame (most confident first)
   min_person_px: 40                # people shorter than this are too far away even enlarged

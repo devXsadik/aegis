@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -49,6 +50,38 @@ def add_event(
     return ev
 
 
+_ACRONYMS = re.compile(r"\b(gps|id|cctv|anpr|ptz|fir|sms|dmp)\b", re.I)
+
+
+def incident_title(message: Optional[str], camera_location: Optional[str] = None) -> str:
+    """A ticket title from an alert message. Messages are written for SMS (GPS twice, a Maps link,
+    "(Camera: x)", the enrolment id, CAPITALS); the incident keeps those in their own fields and the
+    full message as its description. Mirrors frontend/src/lib/incidentTitle.js."""
+    t = (message or "").strip()
+    if not t:
+        return ""
+    t = re.sub(r"\s*[—–-]\s*GPS:.*$", "", t, flags=re.I)
+    t = re.sub(r"\s*\|\s*GPS:[^|]*", "", t, flags=re.I)
+    t = re.sub(r"\s*\|?\s*Map:\s*\S+", "", t, flags=re.I)
+    t = re.sub(r"https?://\S+", "", t)
+    t = re.sub(r"\s*\(Camera:[^)]*\)", "", t, flags=re.I)
+    t = re.sub(r"\s*\((?:P|V)-[0-9A-F]{6,}\)", "", t)
+    if camera_location and camera_location.strip():
+        t = re.sub(rf"\s+at\s+{re.escape(camera_location.strip())}\b", "", t, flags=re.I)
+    t = re.sub(r"\b[a-z]+(?:_[a-z]+)+\b", lambda m: m.group(0).replace("_", " "), t)
+
+    def _sentence(m):
+        s = m.group(0)
+        if len(s) <= 3:
+            return s
+        s = _ACRONYMS.sub(lambda a: a.group(0).upper(), s.lower())
+        return s[:1].upper() + s[1:]
+    t = re.sub(r"^[A-Z][A-Z0-9]+(?:\s+[A-Z0-9]+)*\b", _sentence, t)
+    t = re.sub(r"\s{2,}", " ", t)
+    t = re.sub(r"[\s|:—–-]+$", "", t).strip()
+    return (t or message or "")[:200]
+
+
 def create_incident_from_alert(
     db: Session,
     alert: Alert,
@@ -78,7 +111,7 @@ def create_incident_from_alert(
 
     inc = Incident(
         ticket_id=_next_ticket_id(db),
-        title=alert.message or alert.alert_type.replace("_", " "),
+        title=incident_title(alert.message, alert.camera_location) or alert.alert_type.replace("_", " ").capitalize(),
         description=alert.message,
         incident_type=alert.alert_type,
         priority=priority if priority != "info" else "medium",

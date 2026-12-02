@@ -12,10 +12,13 @@ import {
   fetchIncidentStatuses, fetchIncidentsPage, fetchJurisdictions, unassignOfficer, updateIncident, verifyEvidencePackage,
 } from '../services/api'
 import { FALLBACK_SPEC, OPEN_STATUSES, statusMeta } from '../lib/incidentStatus'
+import { incidentTitle } from '../lib/incidentTitle'
 import { useToast } from '../components/Toast'
 import { useI18n } from '../hooks/useI18n'
 import { useWebSocket } from '../hooks/useWebSocket'
 
+// "Unknown" is the pipeline's placeholder for an unrecognised face, not a subject worth a chip.
+const knownName = (inc) => (inc.person_name && inc.person_name.toLowerCase() !== 'unknown' ? inc.person_name : null)
 const PAGE = 25
 const SEVERITIES = ['critical', 'high', 'medium', 'low']
 const SOURCES = [
@@ -365,16 +368,22 @@ export function Incidents({ ctx }) {
                       </td>
                       <td className="cell-wide">
                         <div className="inc-title-cell">
-                          <b>{inc.title}</b>
-                          <span className="meta">
-                            <span className="mono">{inc.ticket_id}</span>{' · '}<AlertTypeBadge type={inc.incident_type} size="sm" />
-                            {(inc.person_name || inc.plate_number) && <> · <Icons.watchlist /> {inc.person_name || <span className="mono">{inc.plate_number}</span>}</>}
+                          <b className="inc-title" title={inc.title}>{incidentTitle(inc)}</b>
+                          <span className="inc-meta">
+                            <span className="mono inc-ticket">{inc.ticket_id}</span>
+                            <AlertTypeBadge type={inc.incident_type} size="sm" />
+                            {(knownName(inc) || inc.plate_number) && (
+                              <span className="inc-subject" title={knownName(inc) ? 'Person' : 'Vehicle plate'}>
+                                {knownName(inc) ? <Icons.watchlist /> : <Icons.vehicle />}
+                                {knownName(inc) || <span className="mono">{inc.plate_number}</span>}
+                              </span>
+                            )}
                           </span>
                         </div>
                       </td>
                       <td data-label="Camera">
                         <div className="inc-title-cell">
-                          <span>{camName(inc.camera_id) || inc.camera_location || '—'}</span>
+                          <span className="inc-cam">{camName(inc.camera_id) || inc.camera_location || '—'}</span>
                           {inc.camera_location && camName(inc.camera_id) && camName(inc.camera_id) !== inc.camera_location && <span className="meta">{inc.camera_location}</span>}
                         </div>
                       </td>

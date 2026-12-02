@@ -28,6 +28,16 @@ WEAPON_KIND = {
 }
 
 
+def track_number(track_id) -> Optional[int]:
+    """Tracker ids are strings ("7", DeepSORT style) or ints; None for no / negative / non-numeric id.
+    Comparing the raw id with 0 raised TypeError and lost every weapon alert."""
+    try:
+        n = int(track_id)
+    except (TypeError, ValueError):
+        return None
+    return n if n >= 0 else None
+
+
 def weapon_description(weapon_class: Optional[str]) -> str:
     """"churi" → "blade (churi)", "pistol" → "FIREARM (pistol)"."""
     if not weapon_class or weapon_class == "weapon":
@@ -182,7 +192,7 @@ class NotificationHub:
             camera_lat=camera_lat,
             camera_lng=camera_lng,
             message=self._geo_message(headline, camera_location, camera_id, camera_lat, camera_lng),
-            target_key=f"armed:{camera_id}:{track_id}" if track_id is not None and track_id >= 0 else None,
+            target_key=f"armed:{camera_id}:{track_number(track_id)}" if track_number(track_id) is not None else None,
             target_label="Armed person" + (f" ({weapon_class})" if weapon_class else ""),
             weapon_class=weapon_class,
         )
