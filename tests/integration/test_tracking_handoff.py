@@ -1,5 +1,6 @@
 """Multi-camera tracking (spec 9): direction → next-camera prediction → lookout → re-acquisition on
 the SAME incident → officer notifications (only after an operator confirmed) → ring expansion → lost."""
+import os
 import uuid
 from datetime import timedelta
 
@@ -17,7 +18,7 @@ from clock import utcnow
 
 client = TestClient(app)
 R = uuid.uuid4().hex[:5]
-KEY = {"X-Internal-Key": "test-internal-key-for-ci"}
+KEY = {"X-Internal-Key": os.environ["INTERNAL_API_KEY"]}
 LNG = 90.70 + (int(R, 16) % 1000) / 100000     # own corner of the map per run
 
 

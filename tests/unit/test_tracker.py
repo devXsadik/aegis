@@ -100,9 +100,13 @@ def test_botsort_keeps_id_through_a_low_confidence_dip():
     assert len(ids) == 1
 
 
-def test_botsort_with_reid_uses_our_embedder(monkeypatch):
+def test_botsort_with_reid_uses_our_embedder(monkeypatch, tmp_path):
+    import core.tracking.cross_camera as X
     import core.tracking.tracker as T
     calls = []
+    model = tmp_path / "reid.onnx"           # without the model file the tracker falls back to histograms
+    model.write_bytes(b"")
+    monkeypatch.setattr(X, "REID_MODEL", model)
 
     def fake(frame, boxes):
         calls.append(boxes)

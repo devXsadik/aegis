@@ -1,5 +1,9 @@
 # Core CV libraries
 opencv-python==4.12.0.88
+# easyocr depends on opencv-python-headless (unpinned): pip then installed 5.x headless over the
+# pinned 4.12 GUI build (silently changing OpenCV's major version and losing cv2.imshow, i.e. the
+# local camera window). Same version for both; scripts/setup.sh puts the GUI build back on top.
+opencv-python-headless==4.12.0.88
 ultralytics==8.3.243
 face-recognition==1.3.0
 # face_recognition_models imports pkg_resources, removed in setuptools 81; without it

@@ -67,6 +67,9 @@ if [ "$NEED_VENV" = 1 ]; then
   .venv/bin/pip install -q --upgrade pip
 fi
 .venv/bin/pip install -r requirements.txt
+# opencv-python and opencv-python-headless (from easyocr) share the cv2 package: whichever was
+# installed last wins. Put the GUI build back on top so the local camera window (cv2.imshow) works.
+.venv/bin/pip install -q --force-reinstall --no-deps "$(grep -E '^opencv-python==' requirements.txt)"
 PYTHON=".venv/bin/python"
 
 echo ""

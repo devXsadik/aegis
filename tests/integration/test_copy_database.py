@@ -9,10 +9,12 @@ from scripts.copy_database import copy_database
 
 def test_copies_the_real_database_and_guards_the_target(tmp_path):
     import shutil
-    from backend.db.database import DEFAULT_SQLITE, init_db
+    from backend.db.database import DATABASE_URL, init_db
     init_db()
     src_file = tmp_path / "src.db"
-    shutil.copy(DEFAULT_SQLITE.replace("sqlite:///", ""), src_file)    # a copy: the source is only read anyway
+    # The suite's own throwaway database (conftest), never the developer's data/ai_sss.db.
+    assert DATABASE_URL.startswith("sqlite:///")
+    shutil.copy(DATABASE_URL.replace("sqlite:///", ""), src_file)    # a copy: the source is only read anyway
     src, dst = f"sqlite:///{src_file}", f"sqlite:///{tmp_path / 'dst.db'}"
     counts = copy_database(src, dst, log=lambda *_: None)
 

@@ -23,11 +23,22 @@ def _codec(path):
     return playable._fourcc(path)
 
 
+def _opencv_writes_h264(tmp_path) -> bool:
+    """PyPI OpenCV wheels ship without an H.264 encoder (licensing); some builds have one."""
+    w = cv2.VideoWriter(str(tmp_path / "probe.mp4"), cv2.VideoWriter_fourcc(*"avc1"), 8, (160, 120))
+    ok = w.isOpened()
+    w.release()
+    (tmp_path / "probe.mp4").unlink(missing_ok=True)
+    return ok
+
+
 @pytest.mark.parametrize("use_ffmpeg", [True, False])
 def test_dvr_recording_gets_a_cached_h264_copy(tmp_path, monkeypatch, use_ffmpeg):
     if use_ffmpeg and not shutil.which("ffmpeg"):
         pytest.skip("ffmpeg not installed")
     if not use_ffmpeg:
+        if not _opencv_writes_h264(tmp_path):
+            pytest.skip("this OpenCV build has no H.264 encoder (the fallback then serves the original)")
         monkeypatch.setattr(playable, "_with_ffmpeg", lambda src, dst: False)    # the OpenCV fallback
     src = _clip(tmp_path / "091500_cam.mp4", "mp4v")
     out = playable.browser_playable(src)

@@ -1,4 +1,5 @@
 """Camera registry (credentials, tokens, CSV import, health) and event ingestion."""
+import os
 import base64
 import uuid
 
@@ -60,7 +61,7 @@ def test_registry_fields_and_write_only_credentials(monkeypatch):
     raw = db.query(Camera).filter(Camera.camera_id == CAM).first().credentials
     db.close()
     assert b"p@ss" not in raw                                              # sealed at rest
-    key = "test-internal-key-for-ci"
+    key = os.environ["INTERNAL_API_KEY"]
     src = client.get(f"/api/v1/cameras/{CAM}/stream-source", headers={"X-Internal-Key": key}).json()
     assert src["source"] == "rtsp://admin:p%40ss%3Aw%2Frd@10.0.0.5:554/Streaming/Channels/101"
     assert client.get(f"/api/v1/cameras/{CAM}/stream-source").status_code in (401, 403)
