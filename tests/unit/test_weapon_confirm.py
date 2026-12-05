@@ -102,3 +102,22 @@ def test_weak_unheld_hits_never_confirm_but_held_ones_do():
     near = {1: pose(right_wrist=(50, 30))}
     hits = [c.update(s.screen({1: det((40, 20, 70, 40), 0.5)}, tracks, near)) for _ in range(3)]
     assert hits[-1] == {1}
+
+
+def test_strong_hits_confirm_before_min_hits():
+    c = WeaponConfirmer(window=6, min_hits=4, strong_score=0.7, strong_hits=2)
+    strong = {"t1": {"bbox": (0, 0, 10, 10), "score": 0.8, "class_name": "churi"}}
+    assert c.update(strong) == set()            # one strong hit: not yet
+    assert c.update(strong) == {"t1"}           # two strong hits: confirmed (4-of-6 would wait)
+
+
+def test_weak_hits_still_need_min_hits():
+    c = WeaponConfirmer(window=6, min_hits=4, strong_score=0.7, strong_hits=2)
+    weak = {"t1": {"bbox": (0, 0, 10, 10), "score": 0.6, "class_name": "churi"}}
+    assert [bool(c.update(weak)) for _ in range(4)] == [False, False, False, True]
+
+
+def test_fast_path_off_by_default():
+    c = WeaponConfirmer(window=6, min_hits=4)
+    strong = {"t1": {"bbox": (0, 0, 10, 10), "score": 0.95}}
+    assert [bool(c.update(strong)) for _ in range(4)] == [False, False, False, True]

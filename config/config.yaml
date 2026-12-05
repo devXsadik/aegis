@@ -123,6 +123,13 @@ weapon:
     chapati: 0.55
   confirm_window: 6                # a weapon alert needs hits in confirm_hits of the last
   confirm_hits: 4                  # confirm_window processed frames (was 3 of 5)
+  strong_score: 0.7                # fast path: strong_hits hits this sure in the window confirm too
+  strong_hits: 2                   # (0 = off). Alert 1-2 processed frames sooner on a clear weapon
+  # Test-time augmentation: the weapon model also looks at flipped / rescaled copies (~2x its cost,
+  # 19 → 42 ms on MPS). Replayed on the own-webcam cleaver clip it lifted the phone from 0.12-0.47 to
+  # 0.54-0.69 (alert ~9 s sooner), but no help on the machete clip and single-frame false hits on
+  # no-weapon images went 2 → 5 of 117 (two of them own-room webcam stills). Off until retrained.
+  tta: false
   # Unheld "weapons" that sit still in one spot (a rod on a wall, a coat on a hook) are remembered
   # as scene fixtures and stop alerting; a held one always counts (core/analysis/weapon_confirm.py).
   fixture_still_seconds: 20        # seen in the same spot, not in a hand, this long = fixture

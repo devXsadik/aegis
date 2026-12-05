@@ -48,13 +48,26 @@ class WeaponConfirmer:
 
     The model often names the same object differently from frame to frame (churi / boti / ramda):
     the confirmed detection carries the class seen most often in the window (`class_name`), with
-    `class_votes`, so the alert names what was seen most, not whatever the last frame said."""
+    `class_votes`, so the alert names what was seen most, not whatever the last frame said.
 
-    def __init__(self, window: int = 5, min_hits: int = 3):
+    Fast path: `strong_hits` hits at or above `strong_score` in the window confirm too. A weapon
+    the model is sure of should not wait for 4 frames: replayed on own-webcam clips the alert came
+    one to two processed frames sooner, and false hits that strong rarely repeat (single-frame false
+    alarms above 0.7 were 2 in 117 no-weapon images). `strong_hits` 0 turns the fast path off."""
+
+    def __init__(self, window: int = 5, min_hits: int = 3, strong_score: float = 0.7, strong_hits: int = 0):
         self.window = window
         self.min_hits = min_hits
+        self.strong_score = strong_score
+        self.strong_hits = strong_hits
         self._hist = defaultdict(lambda: deque(maxlen=window))
+        self._scores = defaultdict(lambda: deque(maxlen=window))
         self._classes = defaultdict(lambda: deque(maxlen=window))
+
+    def _strong(self, key) -> bool:
+        if self.strong_hits <= 0:
+            return False
+        return sum(1 for s in self._scores[key] if s >= self.strong_score) >= self.strong_hits
 
     def update(self, assigned: dict) -> set:
         """Feed one processed frame; return keys confirmed on this frame."""
@@ -62,13 +75,15 @@ class WeaponConfirmer:
             self._hist[key].append(key in assigned)
             hit = assigned.get(key)
             self._classes[key].append(hit.get("class_name") if isinstance(hit, dict) else None)
+            self._scores[key].append(float(hit.get("score", 0.0)) if isinstance(hit, dict) else 0.0)
         confirmed = {
             k for k, h in self._hist.items()
-            if k in assigned and sum(h) >= self.min_hits
+            if k in assigned and (sum(h) >= self.min_hits or self._strong(k))
         }
         for k in [k for k, h in self._hist.items() if not any(h)]:
             del self._hist[k]
             self._classes.pop(k, None)
+            self._scores.pop(k, None)
         return confirmed
 
     def dominant_class(self, key) -> Optional[str]:

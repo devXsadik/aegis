@@ -119,12 +119,13 @@ class WeaponDetector:
     max_hand_crops = 4
     hand_crop_frac = 0.6
     tiles = 0
+    tta = False
     _turn = 0
 
     def __init__(self, model_path: str, conf_threshold: float = 0.4, device: str = "cpu",
                  mode: str = "both", crop_size: int = 640, max_crops: int = 4, min_person_px: int = 40,
                  hand_crops: bool = False, hand_crop_size: int = 320, max_hand_crops: int = 4,
-                 hand_crop_frac: float = 0.6, tiles: int = 0, model=None):
+                 hand_crop_frac: float = 0.6, tiles: int = 0, tta: bool = False, model=None):
         self.model = model if model is not None else YOLO(model_path)
         self.names = dict(getattr(self.model, "names", {}) or {})
         self.conf_threshold = conf_threshold
@@ -138,7 +139,8 @@ class WeaponDetector:
         self.max_hand_crops = max_hand_crops
         self.hand_crop_frac = hand_crop_frac
         self.tiles = int(tiles or 0)
-        self._turn = 0                          # rotates the close look through a crowd
+        self.tta = bool(tta)                    # flipped + rescaled passes (Ultralytics augment)
+        self._turn = 0                         # rotates the close look through a crowd
         self._lock = lock_for(device)
 
     def _det(self, x1, y1, x2, y2, conf, cls) -> dict:
@@ -223,7 +225,9 @@ class WeaponDetector:
         if not looks:
             return []
         with self._lock:
-            results = self.model([img for _, _, img in looks], conf=self.conf_threshold, verbose=False, device=self.device)
+            extra = {"augment": True} if self.tta else {}
+            results = self.model([img for _, _, img in looks], conf=self.conf_threshold, verbose=False,
+                                 device=self.device, **extra)
             per_image = [read_boxes([r]) for r in results]       # tensor reads inside the lock
         dets = []
         for (region, scale, _img), boxes in zip(looks, per_image):

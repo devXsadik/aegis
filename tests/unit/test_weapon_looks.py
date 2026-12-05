@@ -107,3 +107,21 @@ def test_a_crowd_is_looked_at_in_turns():
         seen |= {p[0] for p in d._pick(people)}
     assert len(seen) == 5                                    # everyone within three frames
     assert len(d._pick(people[:2])) == 2 and d._pick(people[:2]) == d._pick(people[:2])
+
+
+def test_tta_passes_augment_to_the_model():
+    calls = []
+
+    class M:
+        names = {0: "churi"}
+
+        def __call__(self, imgs, **kw):
+            calls.append(kw)
+            return []
+
+    import numpy as np
+    from core.detectors.weapon_detector import WeaponDetector
+    frame = np.zeros((360, 640, 3), np.uint8)
+    WeaponDetector("x", mode="full", tta=True, model=M()).detect(frame)
+    WeaponDetector("x", mode="full", model=M()).detect(frame)
+    assert calls[0].get("augment") is True and "augment" not in calls[1]

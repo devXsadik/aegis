@@ -99,6 +99,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
                     hand_crop_size=int(weapon_opts.get("hand_crop_size", 320)),
                     max_hand_crops=int(weapon_opts.get("max_hand_crops", 4)),
                     tiles=int(weapon_opts.get("tiles", 0)),
+                    tta=bool(weapon_opts.get("tta", False)),
                 ),
             )
             logger.info(f"Weapon detector: ENABLED ({weapon_detector.mode})")
@@ -287,7 +288,9 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
             class_min_score=weapon_cfg.get("class_min_score") or {},
         ),
         weapon_confirmer=WeaponConfirmer(window=int(weapon_cfg.get("confirm_window", 6)),
-                                         min_hits=int(weapon_cfg.get("confirm_hits", 4))),
+                                         min_hits=int(weapon_cfg.get("confirm_hits", 4)),
+                                         strong_score=float(weapon_cfg.get("strong_score", 0.7)),
+                                         strong_hits=int(weapon_cfg.get("strong_hits", 2))),
         static_filter=StaticObjectFilter(still_seconds=float(weapon_cfg.get("fixture_still_seconds", 20)),
                                          forget_seconds=float(weapon_cfg.get("fixture_forget_seconds", 600))),
         associates=AssociateMonitor.from_config(cfg.get("association")),
