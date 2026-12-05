@@ -8,7 +8,7 @@ import time
 from datetime import timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -228,6 +228,51 @@ def list_captures(
     if camera_id:
         query = query.filter(AlertCapture.camera_id == camera_id)
     return [_serialize(c) for c in query.order_by(AlertCapture.id.desc()).limit(limit).all()]
+
+
+COLOUR = r"^(black|white|grey|red|brown|orange|yellow|green|teal|blue|purple|pink)$"   # utils/face_attributes._colour_name
+
+
+def _colour(v) -> Optional[str]:
+    """Stored as {"name", "hex"} (older rows: the bare name)."""
+    return v.get("name") if isinstance(v, dict) else v
+
+
+@router.get("/by-clothing")
+def captures_by_clothing(
+    request: Request,
+    upper: Optional[str] = Query(default=None, pattern=COLOUR),
+    lower: Optional[str] = Query(default=None, pattern=COLOUR),
+    hours: int = Query(default=24, ge=1, le=168),
+    db: Session = Depends(get_db),
+    user: User = Depends(operator_or_admin),
+):
+    """Alert subjects seen on any camera in the last `hours` wearing these colours (Command map →
+    Find by clothing). Searches only capture-basket stills of red-alert subjects, never live video.
+    Colours shift with light: a hit is a lead, not an identification. Every search is audit-logged."""
+    if not upper and not lower:
+        raise HTTPException(status_code=400, detail="Pick a top or a bottom colour")
+    from backend.services.audit import log_audit
+    since = utcnow() - timedelta(hours=hours)
+    rows = (db.query(AlertCapture).options(defer(AlertCapture.image_data))
+            .filter(AlertCapture.timestamp >= since, AlertCapture.attributes.isnot(None))
+            .order_by(AlertCapture.id.desc()).limit(2000).all())
+    hits, seen = [], set()
+    for c in rows:
+        attrs = json.loads(c.attributes or "{}")
+        if (upper and _colour(attrs.get("upper_colour")) != upper) or (lower and _colour(attrs.get("lower_colour")) != lower):
+            continue
+        key = (c.alert_id, c.camera_id)
+        if key in seen:                       # one hit per alert and camera: the newest still
+            continue
+        seen.add(key)
+        hits.append(_serialize(c))
+        if len(hits) >= 60:
+            break
+    log_audit(db, user, "CLOTHING_SEARCH", "captures", "", f"upper={upper} lower={lower} hours={hours} hits={len(hits)}",
+              request)
+    db.commit()
+    return {"upper": upper, "lower": lower, "hours": hours, "results": hits}
 
 
 class ScopeIn(BaseModel):

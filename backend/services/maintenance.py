@@ -165,6 +165,44 @@ class HealthWatch:
         return events
 
 
+class AIWatch:
+    """The camera reports, but its AI does not work: stuck inference (frames flow, no AI result for
+    `stuck_after` s) → AI_STUCK / AI_RESTORED once per episode; a pipeline stage that keeps failing
+    (its error count grew by `min_failures` since the last check) → STAGE_FAILING, at most once per
+    camera and stage every `repeat_after` s."""
+
+    def __init__(self, stuck_after: float = 60.0, min_failures: int = 5, repeat_after: float = 3600.0):
+        self.stuck_after, self.min_failures, self.repeat_after = stuck_after, min_failures, repeat_after
+        self._stuck: set = set()
+        self._errors: dict = {}           # (camera, stage) -> count at the last check
+        self._told: dict = {}             # (camera, stage) -> when STAGE_FAILING was raised
+
+    def step(self, beats: dict, now: float) -> list:
+        """`beats`: camera -> heartbeat meta (ai_age_s, stage_errors). Returns [(type, camera, detail)]."""
+        events = []
+        for cam, meta in beats.items():
+            age = meta.get("ai_age_s")
+            stuck = age is not None and age > self.stuck_after
+            if stuck and cam not in self._stuck:
+                self._stuck.add(cam)
+                events.append(("AI_STUCK", cam, int(age)))
+            elif not stuck and cam in self._stuck and age is not None:
+                self._stuck.discard(cam)
+                events.append(("AI_RESTORED", cam, None))
+            for stage, n in (meta.get("stage_errors") or {}).items():
+                key = (cam, stage)
+                prev = self._errors.get(key)
+                self._errors[key] = n
+                if prev is None:
+                    prev = 0
+                if n < prev:                  # pipeline restarted: counts start again
+                    continue
+                if n - prev >= self.min_failures and now - self._told.get(key, -1e18) >= self.repeat_after:
+                    self._told[key] = now
+                    events.append(("STAGE_FAILING", cam, f"{stage} ({n} failures)"))
+        return events
+
+
 def _switched_on() -> set:
     from paths import CAMERAS_YAML
     if not CAMERAS_YAML.exists():
@@ -191,6 +229,9 @@ MESSAGES = {
     "DETECTION_RESTORED": ("info", "Detection is back: cameras are reporting again."),
     "CAMERA_OFFLINE": ("high", "Camera {c} stopped reporting {m} min ago while switched on (unplugged, network or crash)."),
     "CAMERA_RESTORED": ("info", "Camera {c} is reporting again."),
+    "AI_STUCK": ("high", "Camera {c} streams but its AI has given no result for {d} s: detection is not running on it (restart the pipeline)."),
+    "AI_RESTORED": ("info", "Camera {c}: AI results are coming again."),
+    "STAGE_FAILING": ("high", "Camera {c}: pipeline step {d} keeps failing; the other steps still run. See logs/surveillance.log."),
 }
 
 
@@ -201,6 +242,7 @@ async def health_watch_loop() -> None:
     if down_after <= 0:
         return
     watch = HealthWatch(down_after)
+    ai = AIWatch(float(os.getenv("AI_STUCK_SECONDS", "60")), int(os.getenv("STAGE_FAILING_MIN", "5")))
     while True:
         await asyncio.sleep(30)
         try:
@@ -208,5 +250,12 @@ async def health_watch_loop() -> None:
                 severity, text = MESSAGES[kind]
                 await dispatch_alert(alert_type=kind, severity=severity, camera_id=cam, camera_location=cam,
                                      message=text.format(c=cam, m=int(down_after // 60)))
+            from backend.api.system_routes import pipeline_cameras
+            on = _switched_on()
+            beats = {c: m for c, m in pipeline_cameras().items() if c in on}
+            for kind, cam, detail in ai.step(beats, time.time()):
+                severity, text = MESSAGES[kind]
+                await dispatch_alert(alert_type=kind, severity=severity, camera_id=cam, camera_location=cam,
+                                     message=text.format(c=cam, d=detail))
         except Exception as e:
             logger.warning(f"Health watch failed: {e}")

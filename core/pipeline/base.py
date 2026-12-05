@@ -72,6 +72,7 @@ class FrameContext:
     fire_detections: list = field(default_factory=list)
     confirmed_fire: dict = field(default_factory=dict)      # {'fire': detection}
     fall_tracks: dict = field(default_factory=dict)         # track_id → {'bbox'}
+    fight_tracks: set = field(default_factory=set)          # tracks in a possible fight (fight.enabled)
     confirmed_weapons: dict = field(default_factory=dict)   # track_id|-1 → detection
     # People once confirmed armed: criminal subjects for the rest of their track, weapon visible or
     # not (track_id → {"first", "last_armed", "score"}; OutputStage)

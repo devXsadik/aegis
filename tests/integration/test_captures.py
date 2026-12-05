@@ -206,3 +206,30 @@ def test_folder_opened_by_an_armed_capture_is_named_for_it():
     assert (named.name, named.status) == ("Rahim", "named")            # existing folders keep their name
     db.rollback()
     db.close()
+
+
+def test_find_alert_subjects_by_clothing_across_cameras():
+    import json as _json
+    from backend.models.audit_log import AuditLog
+    from backend.models.capture import AlertCapture
+    init_db()
+    db = SessionLocal()
+    a = Alert(alert_type="PERSON_TRACKED", severity="critical", camera_id="cl_cam", track_id=1)
+    db.add(a)
+    db.commit()
+    red = {"upper_colour": {"name": "red", "hex": "#c22"}, "lower_colour": {"name": "blue", "hex": "#22c"}}
+    for attrs, cam in ((red, "cl_cam"), (red, "cl_cam"), ({"upper_colour": "green"}, "cl_cam2")):
+        db.add(AlertCapture(alert_id=a.id, alert_type="PERSON_TRACKED", camera_id=cam, image_data=b"j",
+                            content_sha256="0" * 64, width=10, height=10, attributes=_json.dumps(attrs),
+                            camera_lat=23.8, camera_lng=90.4))
+    db.commit()
+    db.close()
+    hdr = {"Authorization": f"Bearer {_token()}"}
+    r = client.get("/api/v1/captures/by-clothing?upper=red&lower=blue", headers=hdr).json()
+    assert [x["camera_id"] for x in r["results"]] == ["cl_cam"]            # one per alert and camera
+    assert client.get("/api/v1/captures/by-clothing?upper=green", headers=hdr).json()["results"][0]["camera_id"] == "cl_cam2"
+    assert client.get("/api/v1/captures/by-clothing", headers=hdr).status_code == 400
+    assert client.get("/api/v1/captures/by-clothing?upper=plaid", headers=hdr).status_code == 422
+    db = SessionLocal()
+    assert db.query(AuditLog).filter(AuditLog.action == "CLOTHING_SEARCH").count() >= 2
+    db.close()

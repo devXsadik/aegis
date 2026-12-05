@@ -290,6 +290,33 @@ class NotificationHub:
             ),
         )
 
+    def fight_suspected(
+        self,
+        camera_location: str,
+        camera_id: str,
+        track_ids: list,
+        now: float,
+        camera_lat: Optional[float] = None,
+        camera_lng: Optional[float] = None,
+    ) -> None:
+        """Possible fight (core/analysis/fight.py heuristic, off unless fight.enabled): one alert per
+        camera per dedupe window, whichever people are involved."""
+        if not track_ids or not self._should_fire(f"fight_{camera_id}", now):
+            return
+        dispatch_alert(
+            alert_type="FIGHT_SUSPECTED",
+            severity="high",
+            camera_location=camera_location,
+            camera_id=camera_id,
+            track_id=track_number(track_ids[0]),
+            camera_lat=camera_lat,
+            camera_lng=camera_lng,
+            message=self._geo_message(
+                f"Possible fight — {len(track_ids)} people, fast arm movements at close range; check the camera",
+                camera_location, camera_id, camera_lat, camera_lng,
+            ),
+        )
+
     def suspicious_behavior(
         self,
         name: str,

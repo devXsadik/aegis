@@ -68,7 +68,8 @@ def _geo_details(lat, lng, camera_name, camera_id) -> Optional[str]:
 
 # Identification-type alerts: external webhooks wait for human confirmation.
 # Identification alerts: an operator must confirm before anything leaves the command centre.
-REVIEW_REQUIRED_TYPES = {"CRIMINAL_DETECTED", "VEHICLE_MATCH", "FACE_MATCH", "LOOKOUT_MATCH", "ASSOCIATE_CRIMINAL"}
+REVIEW_REQUIRED_TYPES = {"CRIMINAL_DETECTED", "VEHICLE_MATCH", "FACE_MATCH", "LOOKOUT_MATCH", "ASSOCIATE_CRIMINAL",
+                         "FIGHT_SUSPECTED"}       # a heuristic: a person checks the video first
 
 # Alerts about one person among several in view (no name to tell them apart): one open alert per
 # tracked person, not per camera, or the second associate of the same subject would be swallowed.
@@ -97,7 +98,7 @@ async def _send_webhooks(alert_type: str, payload: dict) -> str:
         keys = ("emergency", "security")
     elif alert_type == "SUSPICIOUS_VEHICLE":
         keys = ("law_enforcement",)
-    elif alert_type in ("DETECTION_DOWN", "CAMERA_OFFLINE", "CAMERA_TAMPER"):
+    elif alert_type in ("DETECTION_DOWN", "CAMERA_OFFLINE", "CAMERA_TAMPER", "AI_STUCK", "STAGE_FAILING"):
         keys = ("security",)             # the people who keep the cameras running
     else:
         keys = ()

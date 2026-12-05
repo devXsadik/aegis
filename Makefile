@@ -1,4 +1,4 @@
-.PHONY: tour tour-reset police webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy
+.PHONY: tour tour-reset police webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy train-weapon weapon-compare
 
 setup:
 	./scripts/setup.sh
@@ -91,3 +91,12 @@ db-down:
 db-copy:
 	.venv/bin/python scripts/copy_database.py --to "$$DATABASE_URL"
 
+
+# Weapon model v2 (3 classes, own-camera sessions): takes about an hour on the M2; run on AC power
+# with the pipeline stopped. Then `make weapon-compare` scores old vs new on the held-out images.
+train-weapon:
+	.venv/bin/python -m training.build_weapon_dataset --overwrite
+	.venv/bin/python -m training.train_detector --data datasets/weapons_v2 --config training/configs/weapon_v2.yaml --install models/weapon_yolo_v2.pt 2>&1 | tee logs/weapon_train_v2.out
+
+weapon-compare:
+	.venv/bin/python -m training.evaluate_weapons models/weapon_yolo.pt models/weapon_yolo_v2.pt --data datasets/weapons_v2 --json logs/weapon_compare.json

@@ -297,3 +297,13 @@ def test_weapon_nobody_holds_flags_no_criminal(stage):
         stage.process(ctx(now + i, weapon_detections=[_weapon((500, 300, 530, 340), 0.9)]))
     assert stage.armed == {}
     assert all("ARMED CRIMINAL" not in a["message"] for a in sent(stage))
+
+
+def test_possible_fight_raises_one_alert_for_the_pair(stage):
+    now = time.time()
+    stage.process(ctx(now, tracks=[Track("3"), Track("5", (220, 50, 320, 350))], fight_tracks={"3", "5"}))
+    stage.process(ctx(now + 1, tracks=[Track("3"), Track("5", (220, 50, 320, 350))], fight_tracks={"3", "5"}))
+    fights = [a for a in sent(stage) if a["alert_type"] == "FIGHT_SUSPECTED"]
+    assert len(fights) == 1                                   # one per camera per dedupe window
+    assert fights[0]["severity"] == "high" and fights[0]["track_id"] == 3
+    assert "2 people" in fights[0]["message"]

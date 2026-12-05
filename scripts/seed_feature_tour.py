@@ -15,7 +15,7 @@ What to look at afterwards (sign in as tour_operator, password printed at the en
                             the Car park — one red line with direction arrows and stop times
                          2. "Associate of Rakib Hasan": stood next to him in the Corridor for 2 min
                             (suspicious) then 5 min (criminal associate), followed to the East exit
-                         3. "Armed person (churi)": blade raised at the Market, picked up at the Bus stand
+                         3. "Armed criminal": blade raised at the Market, picked up at the Bus stand
                          4. Watchlisted car ঢাকা মেট্রো-ঘ ১৫-৭৭৩১ along the Road cameras, plus a
                             "possible" read one digit off
   Command map            the same subjects as live targets with their trail
@@ -265,12 +265,12 @@ def seed_story(db) -> dict:
 
     # 3. An armed person: blade raised at the market, picked up at the bus stand.
     out["armed"] = step(db, 11, alert_type="WEAPON_DETECTED", severity="critical", camera_id="tour_market", track_id=7,
-                        confidence=0.71, target_key="armed:tour_market:7", target_label="Armed person (churi)",
+                        confidence=0.71, target_key="armed:tour_market:7", target_label="Armed criminal",
                         extra={"weapon_class": "churi"},
                         message="WEAPON DETECTED: blade (churi) (in hand) — RAISED (threatening posture) at Market entrance")
     step(db, 7, alert_type="PERSON_TRACKED", severity="critical", camera_id="tour_busstand", track_id=3,
-         target_key="armed:tour_market:7", target_label="Armed person (churi)",
-         message="TRACKING (appearance match, unverified): Armed person (churi), first seen at Market entrance — now at Bus stand")
+         target_key="armed:tour_market:7", target_label="Armed criminal",
+         message="TRACKING (appearance match, unverified): Armed criminal, first seen at Market entrance — now at Bus stand")
 
     # 4. The watchlisted car along the road, then a read one digit off.
     for mins, cam in ((32, "tour_road_a"), (27, "tour_road_b"), (21, "tour_road_c")):

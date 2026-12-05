@@ -14,6 +14,7 @@ its alerts (track.verified). Tracking itself (lookouts, camera priority) runs fr
 
 from __future__ import annotations
 
+import re
 import json
 import logging
 import os
@@ -43,6 +44,17 @@ MAX_SPEED_MS = float(os.getenv("TRACK_MAX_SPEED_KMH", "140")) / 3.6
 NEIGHBOUR_KM = float(os.getenv("TRACK_NEIGHBOUR_KM", "3"))
 MIN_WINDOW_S = 120
 
+
+
+_ARMED = re.compile(r"^armed (person|criminal)\b.*", re.I)
+
+
+def shown_label(label):
+    """Never name the weapon (user decision 2026-12-05): older tracks were labelled
+    "Armed person (churi)"; every armed subject shows as "Armed criminal"."""
+    if label and _ARMED.match(label):
+        return "Armed criminal"
+    return label
 
 def _naive(dt: Optional[datetime]) -> Optional[datetime]:
     return dt.replace(tzinfo=None) if dt and dt.tzinfo else dt
@@ -297,12 +309,12 @@ def _target_info(db: Session, track: CrossCameraTrack) -> dict:
     if track.kind == "vehicle":
         from backend.models.watchlist import WatchlistVehicle
         v = db.query(WatchlistVehicle).filter(WatchlistVehicle.ref == track.target_ref).first()
-        return {"ref": track.target_ref, "plate": v.plate_raw if v else (track.label or track.target_ref),
+        return {"ref": track.target_ref, "plate": v.plate_raw if v else (shown_label(track.label) or track.target_ref),
                 "vehicle_type": v.vehicle_type if v else None, "color_primary": v.color_primary if v else None,
                 "make_model": v.make_model if v else None}
     from backend.models.known_person import KnownPerson
     p = db.query(KnownPerson).filter(KnownPerson.person_id == track.target_ref).first()
-    return {"ref": track.target_ref, "name": p.name if p else (track.label or track.target_ref)}
+    return {"ref": track.target_ref, "name": p.name if p else (shown_label(track.label) or track.target_ref)}
 
 
 # ——— lookout sweep (expand → lost) ———
@@ -439,7 +451,7 @@ def subject_from_alert(alert_type: str, camera_id: Optional[str], track_id: Opti
         ref, label = key[5:], target_label or person_name or key[5:]
     else:
         ref = key
-        label = target_label or ("Armed person" if key.startswith("armed:") else
+        label = target_label or ("Armed criminal" if key.startswith("armed:") else
                                  "Associate" if key.startswith("assoc:") else "Tracked person")
     method = {"CRIMINAL_DETECTED": "face", "PERSON_TRACKED": "appearance", "WEAPON_DETECTED": "weapon",
               "ASSOCIATE_CRIMINAL": "contact"}.get(alert_type, "")
@@ -459,7 +471,7 @@ def recent_paths(db: Session, hours: float = 24.0, limit: int = 100) -> List[dic
         subject = ("vehicle" if t.kind == "vehicle" else "armed" if t.target_ref.startswith("armed:")
                    else "associate" if t.target_ref.startswith("assoc:") else "watchlist")
         out.append({"id": t.id, "kind": t.kind, "subject": subject, "target_ref": t.target_ref,
-                    "label": info.get("name") or info.get("plate") or t.label or t.target_ref,
+                    "label": shown_label(info.get("name") or info.get("plate") or t.label or t.target_ref),
                     "status": t.status, "verified": bool(t.verified), "incident_id": t.incident_id,
                     "direction": t.direction, "last_camera": t.last_camera,
                     "last_seen": t.last_seen.isoformat() if t.last_seen else None,

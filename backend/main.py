@@ -139,11 +139,13 @@ async def lifespan(app: FastAPI):
     from backend.services.escalation import escalation_loop
     from backend.services.maintenance import health_watch_loop, maintenance_loop
     from backend.services.tracking_loop import tracking_loop
+    from backend.services.alert_clip import alert_clip_loop
     cluster.start_subscriber(asyncio.get_running_loop())
     # With Redis and several workers, each job runs on exactly one of them (it moves if that dies).
     escalation_task = asyncio.create_task(cluster.run_as_leader("escalation", escalation_loop))
     background = [asyncio.create_task(cluster.run_as_leader(n, f)) for n, f in
-                  (("maintenance", maintenance_loop), ("health-watch", health_watch_loop), ("tracking", tracking_loop))]
+                  (("maintenance", maintenance_loop), ("health-watch", health_watch_loop), ("tracking", tracking_loop),
+                   ("alert-clips", alert_clip_loop))]
     try:
         from utils.config import load_yaml, expand_env
         from utils.alerts.event_publisher import set_auto_alerts_enabled

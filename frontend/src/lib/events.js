@@ -26,6 +26,10 @@ export const EVENT_META = {
   DETECTION_RESTORED: { label: 'Detection back', group: 'camera', icon: 'check' },
   CAMERA_OFFLINE: { label: 'Camera offline', group: 'camera', icon: 'camera' },
   CAMERA_RESTORED: { label: 'Camera back', group: 'camera', icon: 'camera' },
+  AI_STUCK: { label: 'AI not running', group: 'camera', icon: 'alert' },
+  AI_RESTORED: { label: 'AI back', group: 'camera', icon: 'check' },
+  STAGE_FAILING: { label: 'Pipeline step failing', group: 'camera', icon: 'alert' },
+  FIGHT_SUSPECTED: { label: 'Possible fight', group: 'behavior', icon: 'users' },
 }
 
 export const GROUPS = [
@@ -143,6 +147,9 @@ export const EXPLAIN = {
   DETECTION_DOWN: 'No camera that is switched on has reported for a while: the detection pipeline is not running (crashed, stopped, or the computer is asleep or off). Nothing is being analysed until it is back.',
   CAMERA_OFFLINE: 'This camera is switched on but stopped sending pictures: unplugged, network trouble, or the camera crashed. The others still work.',
   CAMERA_TAMPER: 'The camera picture changed in a way people do not cause: it went dark or uniform (covered), lost its sharpness (smeared or knocked out of focus), now shows a different steady view (turned or knocked), or stopped changing (frozen). Check the camera itself, and the recording just before, for who did it.',
+  AI_STUCK: 'The camera still sends pictures, but no AI result has come for a while: nobody is being detected on it. Usually the inference got stuck; restarting the pipeline fixes it.',
+  STAGE_FAILING: 'One step of the pipeline (detection, tracking, recognition, behaviour, analytics or output) keeps raising errors on this camera. The other steps still run, so some alerts may be missing. The full error is in logs/surveillance.log.',
+  FIGHT_SUSPECTED: 'Two people stood close together and both moved their arms fast and repeatedly for a few seconds. Play, dancing, sport or hugging can look the same: check the video before acting. This check is a heuristic, not a trained fight model.',
   FALL_SUSPECTED: 'A person was upright, then stayed horizontal for 2 seconds or more. They may be resting or exercising — check the camera.',
   INTRUSION: "A person's feet entered a zone marked restricted for this camera.",
   CROWD_SURGE: 'The number of people in this zone at least doubled within a minute. An early warning for crushes at gatherings: check the camera and the exits.',

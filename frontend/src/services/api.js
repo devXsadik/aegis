@@ -761,6 +761,13 @@ export async function fetchMyNotifications(unacked = false) {
 export async function ackNotification(id, state, note) {
   return apiFetch(`/notifications/${id}/ack`, { method: 'POST', body: JSON.stringify({ state, note: note || null }) })
 }
+/* Alert subjects on any camera wearing these colours (capture basket; audit-logged). */
+export async function searchCapturesByClothing(upper, lower, hours = 24) {
+  const q = new URLSearchParams({ hours: String(hours) })
+  if (upper) q.set('upper', upper)
+  if (lower) q.set('lower', lower)
+  return apiFetch(`/captures/by-clothing?${q}`)
+}
 export async function fetchCommandMap(jurisdictionId) {
   return apiFetch(`/map/command${jurisdictionId ? `?jurisdiction_id=${jurisdictionId}` : ''}`)
 }

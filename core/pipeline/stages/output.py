@@ -109,6 +109,12 @@ class OutputStage(PipelineStage):
                 camera_lat=ctx.camera_lat, camera_lng=ctx.camera_lng,
             )
 
+        if ctx.fight_tracks:                        # one alert per fight, on its lowest track id
+            self.notifications.fight_suspected(
+                camera_location=location, camera_id=camera_id, track_ids=sorted(ctx.fight_tracks, key=str),
+                now=now, camera_lat=ctx.camera_lat, camera_lng=ctx.camera_lng,
+            )
+
         if UNASSIGNED in ctx.confirmed_weapons:
             self.notifications.weapon_detected(
                 camera_location=location, camera_id=camera_id,

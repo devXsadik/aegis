@@ -8,6 +8,7 @@ import 'leaflet/dist/leaflet.css'
 import { Card, Icons, timeAgo } from '../components/ui'
 import { Badge, EmptyState, ErrorState } from '../components/ds'
 import { CameraStatusBadge } from '../components/CameraRegistry'
+import { ClothingFinder } from '../components/ClothingFinder'
 import { fetchCommandMap, fetchJurisdictions, liveStreamUrl } from '../services/api'
 import { useWebSocket } from '../hooks/useWebSocket'
 import { eventLabel } from '../lib/events'
@@ -80,6 +81,7 @@ export function CommandMap({ ctx }) {
   const [show, setShow] = useState({ cameras: true, tracks: true, officers: true, alerts: true })
   const [picked, setPicked] = useState(null)        // {type: 'camera'|'point', ...}
   const [tick, setTick] = useState(0)
+  const [clothHits, setClothHits] = useState([])     // Find by clothing results, pinned on the map
 
   useEffect(() => { fetchJurisdictions(false).then(setAreas).catch(() => {}) }, [])
   useEffect(() => {
@@ -94,7 +96,7 @@ export function CommandMap({ ctx }) {
   useEffect(() => {
     const m = L.map(host.current, { preferCanvas: true }).setView([23.78, 90.40], 12)
     L.tileLayer(TILE_URL, { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m)
-    for (const k of ['cameras', 'tracks', 'officers', 'alerts']) layers.current[k] = L.layerGroup().addTo(m)
+    for (const k of ['cameras', 'tracks', 'officers', 'alerts', 'clothing']) layers.current[k] = L.layerGroup().addTo(m)
     map.current = m
     const t = setTimeout(() => m.invalidateSize(), 150)
     return () => { clearTimeout(t); m.remove() }
@@ -153,11 +155,16 @@ export function CommandMap({ ctx }) {
           .bindTooltip(`${eventLabel(a.type)} · ${timeAgo(a.at)}`).addTo(layers.current.alerts)
       })
     }
+    clothHits.filter((c) => c.camera_lat != null).forEach((c) => {
+      L.circleMarker([c.camera_lat, c.camera_lng], { radius: 11, color: '#8b5cf6', weight: 3, fill: false })
+        .bindTooltip(`Clothing match · ${c.camera_name || c.camera_id} · ${timeAgo(c.timestamp)}`)
+        .addTo(layers.current.clothing)
+    })
     if (!fitted.current && bounds.length) {
       m.fitBounds(L.latLngBounds(bounds).pad(0.2), { maxZoom: 15 })
       fitted.current = true
     }
-  }, [data, show])
+  }, [data, show, clothHits])
 
   return (
     <div className="cmd">
@@ -207,6 +214,18 @@ export function CommandMap({ ctx }) {
               {picked.track.incident_id && <button type="button" className="btn btn-sm" onClick={() => ctx.setPage('incidents')}><Icons.incident /> Open incidents</button>}
             </Card>
           )}
+          <ClothingFinder
+            onResults={(hits) => {
+              setClothHits(hits)
+              const pts = hits.filter((c) => c.camera_lat != null).map((c) => [c.camera_lat, c.camera_lng])
+              if (pts.length && map.current) map.current.fitBounds(L.latLngBounds(pts).pad(0.4), { maxZoom: 16 })
+            }}
+            onPick={(c) => {
+              if (c.camera_lat != null && map.current) map.current.setView([c.camera_lat, c.camera_lng], 17)
+              const cam = data?.cameras.find((x) => x.camera_id === c.camera_id)
+              if (cam) setPicked({ type: 'camera', ...cam })
+            }}
+          />
           <Card title="Targets being followed" flush>
             {!data?.tracks.length && <EmptyState compact icon={Icons.dispatch} title="No active targets">Confirmed watchlist sightings show up here with their path.</EmptyState>}
             <ul className="wl-list">

@@ -108,7 +108,7 @@ def test_armed_person_followed_to_another_camera():
     dispatch(alert_type="PERSON_TRACKED", severity="critical", camera_id=C, track_id=2,
              target_key=f"armed:{A}:5", target_label="Armed person (churi)")
     (p,) = [p for p in paths(hdr) if p["target_ref"] == f"armed:{A}:5"]
-    assert p["label"] == "Armed person (churi)" and [s["camera_id"] for s in p["trail"]] == [A, C]
+    assert p["label"] == "Armed criminal" and [s["camera_id"] for s in p["trail"]] == [A, C]   # weapon never named, old labels too
     db = SessionLocal()
     a = db.query(Alert).filter(Alert.camera_id == A, Alert.alert_type == "WEAPON_DETECTED").first()
     assert '"weapon_class": "churi"' in a.details

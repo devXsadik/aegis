@@ -23,7 +23,7 @@ def test_tour_seeds_every_path_and_resets_cleanly(monkeypatch):
             ["tour_gate", "tour_lobby", "tour_corridor", "tour_parking"]
         assert paths["Rakib Hasan"]["incident_id"] == story["subject"]["incident_id"]
         assert [s["camera_id"] for s in paths["Associate of Rakib Hasan"]["trail"]] == ["tour_corridor", "tour_exit_east"]
-        assert len(paths["Armed person (churi)"]["trail"]) == 2
+        assert len(paths["Armed criminal"]["trail"]) == 2
         assert len(paths["ঢাকা মেট্রো-ঘ ১৫-৭৭৩১"]["trail"]) == 3
         assert db.get(Alert, story["associate"]["alert_id"]).review_status == "pending"
         assert tour.reset(db) > 0

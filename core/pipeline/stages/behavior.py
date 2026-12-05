@@ -124,6 +124,7 @@ class BehaviorStage(PipelineStage):
             if track_id in self._fighting:
                 reasons.append("possible fight (unverified)")
                 is_suspicious = True
+                ctx.fight_tracks.add(track_id)          # its own alert too (output stage)
 
             if is_suspicious:
                 ctx.suspicious_tracks[track_id] = reasons
