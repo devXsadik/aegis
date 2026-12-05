@@ -162,6 +162,7 @@ kbd {
 .ops-cam--idle { background: var(--warn); }
 .ops-cam--off { background: var(--text-3); }
 .ops-cam--sel { outline: 3px solid var(--primary); outline-offset: 2px; }
+.ops-station { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: #0f2d6b; color: #ffd84d; font-size: 14px; line-height: 1; border: 2px solid #fff; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
 .ops-alert { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: .8rem; background: var(--c); border: 2px solid #fff; box-shadow: 0 1px 8px rgba(0,0,0,.55); }
 .ops-alert--pulse { animation: ops-pulse 1.4s ease-out infinite; }
 @keyframes ops-pulse { 0% { box-shadow: 0 0 0 0 var(--c); } 100% { box-shadow: 0 0 0 16px transparent; } }
@@ -198,3 +199,8 @@ kbd {
 .path-stops .path-leg--bad { color: var(--warn); border-left-color: var(--warn); }
 .ops-camrow .track-dot { display: inline-block; width: 10px; height: 10px; margin: 0 6px 0 0; vertical-align: middle; }
 .path-stops .link-btn { justify-self: start; text-align: left; padding: 0; }
+
+/* how far to trust a camera position (Cameras page, map) */
+.geo-ok { color: var(--ok); }
+.geo-warn { color: var(--warn); }
+.geo-danger { color: var(--danger); }

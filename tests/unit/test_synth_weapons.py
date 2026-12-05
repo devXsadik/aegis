@@ -63,3 +63,17 @@ def test_class_schemes_cover_every_source_class():
     for n, (names, mapping) in sw.SCHEMES.items():
         assert len(names) == n and set(mapping) == set(sw.SRC_NAMES)
         assert set(mapping.values()) == set(range(n))
+
+
+def test_train_detector_spots_a_val_split_that_is_the_train_split(tmp_path):
+    """weapons_all had val == train: its mAP50 0.84 was memory. Training now refuses such a split."""
+    from training.train_detector import split_leaks
+    for split, names in {"train": ["a", "b", "c"], "val": ["b", "d"], "test": ["e"]}.items():
+        d = tmp_path / "images" / split
+        d.mkdir(parents=True)
+        for n in names:
+            (d / f"{n}.jpg").write_bytes(f"img-{n}".encode())
+    (tmp_path / "images" / "test" / "copy.jpg").write_bytes(b"img-a")        # same bytes, other name
+    leaks = split_leaks(tmp_path)
+    assert leaks["val"]["also_in_train"] == 1 and leaks["val"]["examples"] == ["b.jpg"]
+    assert leaks["test"] == {"images": 2, "also_in_train": 1, "examples": ["copy.jpg"]}

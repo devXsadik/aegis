@@ -14,22 +14,23 @@ import {
 } from '../lib/events'
 import { parseTs } from '../lib/time'
 
-const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, info: 3, low: 4 }
-
 const QUEUES = {
   review: { params: { reviewStatus: 'pending', dismissed: false }, keep: () => true },
   open: { params: { acknowledged: false, dismissed: false }, keep: () => true },
   done: { params: {}, keep: (a) => a.acknowledged || a.dismissed },
 }
 
-// Waiting queues: most severe first, then whoever has waited longest. Resolved: newest first.
-function sortItems(list, longestWaitingFirst = true) {
-  const at = (i) => parseTs(longestWaitingFirst ? (i.since ?? i.time) : i.time)?.getTime() || 0
-  return [...list].sort((a, b) => {
-    const s = (SEVERITY_ORDER[a.severity] ?? 5) - (SEVERITY_ORDER[b.severity] ?? 5)
-    if (s) return s
-    return longestWaitingFirst ? at(a) - at(b) : at(b) - at(a)
-  })
+/* Two sections: critical alerts, then everything else ("suspicious"). Newest first in each.
+   The list order is the keyboard (J/K) order, so the sections stay contiguous. */
+const isCritical = (i) => i.severity === 'critical'
+const SECTIONS = [
+  { key: 'critical', label: 'Critical', test: isCritical },
+  { key: 'suspicious', label: 'Suspicious', test: (i) => !isCritical(i) },
+]
+
+function sortItems(list) {
+  const at = (i) => parseTs(i.time)?.getTime() || 0
+  return [...list].sort((a, b) => (isCritical(b) - isCritical(a)) || at(b) - at(a))
 }
 
 const PRE_ROLL_MS = 10_000      // the clip starts this long before the alert
@@ -288,7 +289,7 @@ export function Triage({ ctx }) {
   const load = useCallback(async () => {
     const q = QUEUES[queue]
     const rows = await fetchAlertsFiltered({ ...q.params, limit: 100 })
-    return sortItems(groupRepeats(rows.map(fromAlertRow).filter(q.keep)), queue !== 'done')
+    return sortItems(groupRepeats(rows.map(fromAlertRow).filter(q.keep)))
   }, [queue])
 
   /* Reload on queue change, on new live events, and every 20 s as a safety net. */
@@ -424,32 +425,41 @@ export function Triage({ ctx }) {
                 {queue === 'review' ? 'Nothing waiting for review' : 'No alerts in this queue'}
               </Empty>
             )}
-            {items.map((it) => (
-              <button
-                key={it.id} type="button" role="option"
-                aria-selected={it.id === selected?.id}
-                className={`tq-item ${it.id === selected?.id ? 'on' : ''}`}
-                onClick={() => { setSelectedId(it.id); setMode(null) }}
-              >
-                <span className={`tq-icon sev-${it.severity}`}><TypeIcon type={it.type} /></span>
-                <span className="tq-item-body">
-                  <b>{eventLabel(it.type)}</b>
-                  <span className="meta">
-                    {it.camera || 'Unknown camera'} ·{' '}
-                    {(() => {
-                      const u = waitUrgency(it, now, ctx.escalation)
-                      if (!u) return timeAgo(it.time)
-                      const waited = (now - (parseTs(it.since ?? it.time)?.getTime() || now)) / 1000
-                      return <span className={`tq-wait u-${u}`}>waiting {waitLabel(waited)}</span>
-                    })()}
-                  </span>
-                </span>
-                {it.repeats?.length > 1 && (
-                  <span className="tq-count" title={`Raised ${it.repeats.length} times`} aria-label={`${it.repeats.length} times`}>×{it.repeats.length}</span>
-                )}
-                <Tag tone={SEVERITY_TONE[it.severity] || 'muted'}>{it.severity}</Tag>
-              </button>
-            ))}
+            {SECTIONS.map((sec) => {
+              const list = items.filter(sec.test)
+              if (!list.length) return null
+              return (
+                <div key={sec.key} className={`tq-section tq-${sec.key}`} role="group" aria-label={sec.label}>
+                  <div className="section-label"><span>{sec.label}</span><small>{list.length}</small></div>
+                  {list.map((it) => (
+                    <button
+                      key={it.id} type="button" role="option"
+                      aria-selected={it.id === selected?.id}
+                      className={`tq-item ${it.id === selected?.id ? 'on' : ''}`}
+                      onClick={() => { setSelectedId(it.id); setMode(null) }}
+                    >
+                      <span className={`tq-icon sev-${it.severity}`}><TypeIcon type={it.type} /></span>
+                      <span className="tq-item-body">
+                        <b>{eventLabel(it.type)}</b>
+                        <span className="meta">
+                          {it.camera || 'Unknown camera'} ·{' '}
+                          {(() => {
+                            const u = waitUrgency(it, now, ctx.escalation)
+                            if (!u) return timeAgo(it.time)
+                            const waited = (now - (parseTs(it.since ?? it.time)?.getTime() || now)) / 1000
+                            return <span className={`tq-wait u-${u}`}>waiting {waitLabel(waited)}</span>
+                          })()}
+                        </span>
+                      </span>
+                      {it.repeats?.length > 1 && (
+                        <span className="tq-count" title={`Raised ${it.repeats.length} times`} aria-label={`${it.repeats.length} times`}>×{it.repeats.length}</span>
+                      )}
+                      <Tag tone={SEVERITY_TONE[it.severity] || 'muted'}>{it.severity}</Tag>
+                    </button>
+                  ))}
+                </div>
+              )
+            })}
           </div>
           <div className="tq-keys" aria-label="Keyboard shortcuts">
             <span><kbd>J</kbd><kbd>K</kbd> move</span><span><kbd>V</kbd> confirm</span><span><kbd>D</kbd> reject</span>

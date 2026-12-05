@@ -185,6 +185,8 @@ _ADDITIVE_COLUMNS = [
     ("alerts", "review_note", "TEXT"),
     ("cameras", "geometry", "TEXT"),
     ("cameras", "geometry_updated_at", "TIMESTAMP"),
+    ("cameras", "geo_source", "VARCHAR(12)"),
+    ("cameras", "geo_accuracy_m", "FLOAT"),
     ("face_encodings", "image_id", "INTEGER"),
     ("users", "phone", "VARCHAR(30)"),
     ("users", "scope_jurisdiction_id", "INTEGER REFERENCES jurisdictions(id) ON DELETE SET NULL"),

@@ -1,5 +1,6 @@
 /* Incident detail drawer: snapshot, map, status, officers, typed activity timeline, notes. */
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { incidentTitle } from '../lib/incidentTitle'
+import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icons, timeAgo, useDialog } from './ui'
 import { AlertTypeBadge, DsIcons, EmptyState, ErrorState, SeverityBadge, Skeleton } from './ds'
@@ -14,6 +15,19 @@ import { can } from '../lib/permissions'
 import { downloadEvidencePackage, fetchJurisdictions } from '../services/api'
 
 const IncidentMap = lazy(() => import('./IncidentMap'))
+
+/* A map that fails to draw shows a note instead: without a boundary, one Leaflet error unmounts
+   the whole dashboard (React removes the tree on an uncaught render error). */
+class MapBoundary extends Component {
+  constructor(props) { super(props); this.state = { failed: false } }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error) { console.warn('Incident map failed', error) }
+  render() {
+    return this.state.failed
+      ? <div className="inc-map inc-map--failed" role="note">The map could not be drawn for this incident.</div>
+      : this.props.children
+  }
+}
 
 const KIND = {
   CREATED: { icon: Icons.plus, tone: 'info', label: 'Created' },
@@ -92,7 +106,7 @@ export function IncidentDrawer({ incident, loading, error, onRetry, spec, me, on
         <header className="drawer-head">
           <div className="inc-drawer-title">
             <span className="mono muted">{incident?.ticket_id || '…'}</span>
-            <h2 id="inc-drawer-title">{incident?.title || 'Loading incident'}</h2>
+            <h2 id="inc-drawer-title" title={incident?.title}>{incident ? incidentTitle(incident) : 'Loading incident'}</h2>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close details"><Icons.close /></button>
         </header>
@@ -121,9 +135,11 @@ export function IncidentDrawer({ incident, loading, error, onRetry, spec, me, on
               {incident.snapshot
                 ? <img src={incident.snapshot.url} alt={`Snapshot from ${incident.camera_location || 'camera'}`} />
                 : <EmptyState compact icon={Icons.camera}>No snapshot for this incident</EmptyState>}
-              <Suspense fallback={<Skeleton h={220} r={14} />}>
-                <IncidentMap lat={incident.lat} lng={incident.lng} area={area} label={incident.camera_location} trail={incident.trail} />
-              </Suspense>
+              <MapBoundary key={incident.id}>
+                <Suspense fallback={<Skeleton h={220} r={14} />}>
+                  <IncidentMap lat={incident.lat} lng={incident.lng} area={area} label={incident.camera_location} trail={incident.trail} />
+                </Suspense>
+              </MapBoundary>
             </div>
 
             <dl className="inc-detail-grid">

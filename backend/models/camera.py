@@ -35,4 +35,14 @@ class Camera(Base):
     # JSON {zones: [...], lines: [...]} in normalized 0-1 coordinates (see core/analysis/zones.py)
     geometry = Column(Text, nullable=True)
     geometry_updated_at = Column(DateTime(timezone=True), nullable=True)
+    # Where lat/lng came from: manual (typed / placed on the map) | device (this computer's own
+    # location, from the browser) | camera_ip / site_ip (IP geolocation: city-level, km off) | None (unknown / config default)
+    geo_source = Column(String(12), nullable=True)
+    geo_accuracy_m = Column(Float, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    @property
+    def is_local_device(self) -> bool:
+        """A webcam on the computer running the pipeline (index or device:<unique id>)."""
+        src = str(self.rtsp_url or "").strip()
+        return src.isdigit() or src.startswith("device:")

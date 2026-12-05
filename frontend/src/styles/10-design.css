@@ -190,9 +190,18 @@ html[lang='bn'] .mono, html[lang='bn'] code { font-family: var(--font-mono); }
 
 /* ——— Incidents list ——— */
 .inc-stats { margin-bottom: var(--space-4); }
-.inc-title-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.inc-title-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .inc-title-cell b { overflow: hidden; text-overflow: ellipsis; }
 .inc-title-cell .meta { font-size: var(--text-xs); color: var(--text-3); }
+.inc-title { font-weight: 600; font-size: var(--text-sm); line-height: 1.35; color: var(--text);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 46ch; }
+.inc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: var(--text-xs); color: var(--text-3); }
+.inc-ticket { color: var(--text-2); letter-spacing: 0.02em; }
+.inc-subject { display: inline-flex; align-items: center; gap: 4px; max-width: 24ch; color: var(--text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Icons are bare SVGs: every place that drops one into text must size it, or it fills the cell */
+.inc-subject svg, .inc-detail-grid dd svg { width: 13px; height: 13px; flex-shrink: 0; vertical-align: -2px; }
+.inc-row td { vertical-align: middle; }
 .inc-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-4); margin-bottom: var(--space-5); }
 .inc-detail-grid dt { font-size: var(--text-xs); color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
 .inc-detail-grid dd { margin: 0; }
@@ -891,3 +900,7 @@ select.input { padding-right: 30px; }
 .rsp-incidents, .msg-thread, .rsp-inc-list, .rsp-inc-list > li { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .msg-compose { grid-template-columns: minmax(0, 1fr) auto auto; }
 .msg-compose .input { min-width: 0; }
+.inc-cam { white-space: nowrap; }
+/* the "no snapshot" placeholder is a span: pin it to the photo size so every row is one height */
+.inc-row .inc-thumb.empty { width: 64px; height: 44px; min-height: 0; padding: 0; box-sizing: border-box; line-height: 0; }
+.inc-map--failed { display: grid; place-items: center; color: var(--text-3); font-size: var(--text-sm); background: var(--surface-2); }

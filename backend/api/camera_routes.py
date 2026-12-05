@@ -4,8 +4,6 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Optional, List
 import os
 from datetime import datetime
-import urllib.parse
-import requests
 import logging
 from backend.db.database import get_db
 from backend.models.camera import Camera
@@ -23,41 +21,31 @@ router = APIRouter(prefix="/cameras", tags=["cameras"])
 
 @router.get("/resolve-ip")
 def resolve_ip(url: str = Query(..., description="IP or URL of the camera"), user: User = Depends(operator_or_admin)):
-    try:
-        parsed = urllib.parse.urlparse(url)
-        hostname = parsed.hostname or url
-        # Remove any port if hostname somehow includes it (urlparse usually handles it)
-        if ":" in hostname:
-            hostname = hostname.split(":")[0]
-            
-        resp = requests.get(f"http://ip-api.com/json/{hostname}", timeout=5)
-        data = resp.json()
-        
-        if data.get("status") == "success":
-            location = f"{data.get('city', '')}, {data.get('country', '')}".strip(", ")
-            return {
-                "ip": data.get("query"),
-                "location": location,
-                "lat": data.get("lat"),
-                "lng": data.get("lon")
-            }
-        else:
-            return {
-                "ip": hostname,
-                "location": "",
-                "lat": None,
-                "lng": None,
-                "error": data.get("message", "Unknown error")
-            }
-    except Exception as e:
-        logger.error(f"Failed to resolve IP {url}: {e}")
-        return {
-            "ip": url,
-            "location": "",
-            "lat": None,
-            "lng": None,
-            "error": str(e)
-        }
+    """IP-geolocation guess for a camera source (see services/camera_geo): the camera's own public
+    IP, or this site's public IP for a local-network camera / webcam. City-level only."""
+    from backend.services import camera_geo
+    res = camera_geo.locate_source(url)
+    return {"ip": res.get("ip"), "location": res.get("location") or "", "lat": res.get("lat"), "lng": res.get("lng"),
+            "geo_source": res.get("geo_source"), "geo_accuracy_m": res.get("geo_accuracy_m"),
+            "private": res.get("private", False), **({"error": res["error"]} if "error" in res else {})}
+
+
+def _apply_ip_location(camera: Camera) -> bool:
+    """Fill in a camera's position from IP geolocation. False when no guess could be made."""
+    from backend.services import camera_geo
+    res = camera_geo.locate_source(camera.rtsp_url)
+    if "error" in res:
+        logger.info("No IP location for camera %s: %s", camera.camera_id, res["error"])
+        return False
+    camera.lat, camera.lng = round(res["lat"], 6), round(res["lng"], 6)
+    camera.geo_source, camera.geo_accuracy_m = res["geo_source"], res["geo_accuracy_m"]
+    camera.jurisdiction_id = None
+    if not camera.address and res.get("location"):
+        camera.address = res["location"][:200]
+    return True
+
+
+GEO_SOURCES = "^(manual|device|camera_ip|site_ip)$"
 
 
 class CameraCreate(BaseModel):
@@ -79,6 +67,8 @@ class CameraCreate(BaseModel):
     ir_mode: Optional[bool] = None
     sample_fps: Optional[float] = Field(None, gt=0, le=60)
     jurisdiction_id: Optional[int] = None
+    geo_source: Optional[str] = Field(None, pattern=GEO_SOURCES)        # default with lat/lng: manual
+    geo_accuracy_m: Optional[float] = Field(None, ge=0, le=100_000)
 
 
 class CameraResponse(BaseModel):
@@ -105,6 +95,9 @@ class CameraResponse(BaseModel):
     jurisdiction_id: Optional[int] = None
     has_credentials: bool = False
     has_ingest_token: bool = False
+    geo_source: Optional[str] = None
+    geo_accuracy_m: Optional[float] = None
+    is_local_device: bool = False
 
     @field_validator("capabilities", mode="before")
     @classmethod
@@ -123,6 +116,7 @@ class CameraResponse(BaseModel):
             d = {c.name: getattr(v, c.name) for c in Camera.__table__.columns}
             d["has_credentials"] = bool(v.credentials)
             d["has_ingest_token"] = bool(v.ingest_token_hash)
+            d["is_local_device"] = v.is_local_device          # a webcam on this computer
             d.pop("credentials", None)
             return d
         return v
@@ -172,6 +166,7 @@ def list_cameras(db: Session = Depends(get_db), user: User = Depends(operator_or
         except Exception as e:
             logger.error(f"Failed to sync cameras from YAML: {e}")
             db.rollback()
+    _maybe_locate_unplaced(db)
     return db.query(Camera).all()
 
 
@@ -226,7 +221,9 @@ def _write_cameras_yaml(path: Path, data: dict):
 from paths import CAMERAS_YAML  # noqa: E402  (AEGIS_CAMERAS_YAML override for tests)
 
 
-def sync_camera_to_yaml(cam: Camera):
+def sync_camera_to_yaml(cam: Camera, add_missing: bool = True):
+    """Mirror a camera into cameras.yaml. add_missing=False only updates an entry that is already
+    there (a position fix must not start running a camera the pipeline doesn't run, e.g. cam_0)."""
     yaml_path = CAMERAS_YAML
     if not yaml_path.exists():
         return
@@ -251,6 +248,8 @@ def sync_camera_to_yaml(cam: Camera):
                 found = True
                 break
                 
+        if not found and not add_missing:
+            return
         if not found:
             # Paused cameras are listed too: a camera missing from the file can't be resumed
             cameras.append({
@@ -330,6 +329,11 @@ def create_camera(cam: CameraCreate, request: Request, db: Session = Depends(get
     if data.get("capabilities") is not None:
         data["capabilities"] = json.dumps(data["capabilities"])
     camera = Camera(**{k: v for k, v in data.items() if v is not None or k in ("lat", "lng")})
+    if camera.lat is not None and camera.lng is not None:
+        camera.geo_source = camera.geo_source or "manual"
+    else:
+        # No position given: guess it from the camera's IP (or this site's, for a webcam / LAN camera).
+        _apply_ip_location(camera)
     _auto_jurisdiction(db, camera)
     db.add(camera)
     log_audit(db, admin, "CAMERA_CREATE", "camera", cam.camera_id, f"name={cam.name}", request)
@@ -350,8 +354,12 @@ def update_camera(camera_id: str, cam: CameraCreate, request: Request, db: Sessi
         changes["capabilities"] = json.dumps(changes["capabilities"] or [])
     for key, val in changes.items():
         setattr(camera, key, val)
-    if ("lat" in changes or "lng" in changes) and "jurisdiction_id" not in changes:
-        camera.jurisdiction_id = None
+    if "lat" in changes or "lng" in changes:
+        if "jurisdiction_id" not in changes:
+            camera.jurisdiction_id = None
+        if "geo_source" not in changes:          # typed in or dragged on the map
+            camera.geo_source = "manual" if camera.lat is not None else None
+            camera.geo_accuracy_m = None
     _auto_jurisdiction(db, camera)
     shown = {k: v for k, v in changes.items() if k != "rtsp_url"}    # URLs may embed credentials
     log_audit(db, admin, "CAMERA_UPDATE", "camera", camera_id, str(shown), request)
@@ -361,6 +369,91 @@ def update_camera(camera_id: str, cam: CameraCreate, request: Request, db: Sessi
     if not camera.active:
         _forget_heartbeat(camera_id)
     return camera
+
+
+class LocateBody(BaseModel):
+    """Optional: a position measured elsewhere (the dashboard's browser = this computer's location)."""
+    lat: Optional[float] = Field(None, ge=-90, le=90)
+    lng: Optional[float] = Field(None, ge=-180, le=180)
+    accuracy_m: Optional[float] = Field(None, ge=0, le=100_000)
+
+
+@router.post("/{camera_id}/locate", response_model=CameraResponse)
+def locate_camera(camera_id: str, request: Request, body: Optional[LocateBody] = None,
+                  db: Session = Depends(get_db), admin: User = Depends(admin_only)):
+    """Detect a camera's position. With lat/lng in the body: this computer's own location, sent by
+    the dashboard (only sensible for a webcam on the machine running the dashboard). Without: IP
+    geolocation of the camera (or of this site for a webcam / LAN camera), city-level."""
+    camera = db.query(Camera).filter(Camera.camera_id == camera_id).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    if body is not None and body.lat is not None and body.lng is not None:
+        camera.lat, camera.lng = round(body.lat, 6), round(body.lng, 6)
+        camera.geo_source, camera.geo_accuracy_m = "device", body.accuracy_m
+        camera.jurisdiction_id = None
+    elif not _apply_ip_location(camera):
+        raise HTTPException(status_code=502, detail="Could not detect the location from the IP address "
+                                                    "(offline, or GEOIP_PROVIDER=off). Place the camera on the map instead.")
+    _auto_jurisdiction(db, camera)
+    log_audit(db, admin, "CAMERA_LOCATE", "camera", camera_id,
+              f"{camera.geo_source} {camera.lat:.5f},{camera.lng:.5f}", request)
+    db.commit()
+    db.refresh(camera)
+    sync_camera_to_yaml(camera, add_missing=False)
+    return camera
+
+
+_placeholder_checked = False
+
+
+def _config_placeholder() -> Optional[tuple]:
+    """config.yaml camera_lat/lng: a stand-in position every camera without its own used to get."""
+    try:
+        cfg = yaml.safe_load((Path(__file__).resolve().parents[2] / "config" / "config.yaml").read_text()) or {}
+        if cfg.get("camera_lat") is not None and cfg.get("camera_lng") is not None:
+            return float(cfg["camera_lat"]), float(cfg["camera_lng"])
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _locate_unplaced_in_background(camera_ids: List[str]) -> None:
+    """Cameras with no position, or only the config stand-in and no record of where it came from:
+    detect them once per process, off the request (a lookup can take seconds)."""
+    import threading
+
+    def run():
+        from backend.db.database import SessionLocal
+        db = SessionLocal()
+        try:
+            for cid in camera_ids:
+                cam = db.query(Camera).filter(Camera.camera_id == cid).first()
+                if cam is None or cam.geo_source is not None:
+                    continue
+                if _apply_ip_location(cam):
+                    _auto_jurisdiction(db, cam)
+                    db.commit()
+                    sync_camera_to_yaml(cam, add_missing=False)
+                    logger.info("Camera %s located by IP (%s): %.5f, %.5f", cid, cam.geo_source, cam.lat, cam.lng)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Background camera locate failed: %s", e)
+            db.rollback()
+        finally:
+            db.close()
+
+    threading.Thread(target=run, name="camera-locate", daemon=True).start()
+
+
+def _maybe_locate_unplaced(db: Session) -> None:
+    global _placeholder_checked
+    if _placeholder_checked:
+        return
+    _placeholder_checked = True
+    stand_in = _config_placeholder()
+    ids = [c.camera_id for c in db.query(Camera).filter(Camera.geo_source.is_(None)).all()
+           if c.lat is None or c.lng is None or (stand_in and (round(c.lat, 6), round(c.lng, 6)) == stand_in)]
+    if ids:
+        _locate_unplaced_in_background(ids)
 
 
 @router.delete("/{camera_id}")

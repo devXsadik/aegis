@@ -1,0 +1,23 @@
+# Weapon detector v2: 3 classes (blade, firearm, blunt) from training/build_weapon_dataset.py —
+# real photos + your own camera's sessions (scripts/capture_weapon_frames.py) + no-weapon frames.
+#
+#   python -m training.build_weapon_dataset --overwrite
+#   python -m training.train_detector --data datasets/weapons_v2 \
+#       --config training/configs/weapon_v2.yaml --install models/weapon_yolo_v2.pt
+#
+# Switch config.yaml weapon_model only after the held-out test split shows it finds weapons AND
+# stays quiet on the own-camera no-weapon frames (scripts in AGENTS.md "Weapon sources").
+
+weights: yolov8s.pt
+epochs: 80               # small data: the run stops itself after `patience` epochs without progress
+imgsz: 640
+batch: 4                 # 8 GB Mac; 16 on a GPU
+patience: 25
+seed: 13
+device: auto
+mosaic: 1.0
+mixup: 0.1
+degrees: 10
+fliplr: 0.5
+scale: 0.6
+hsv_v: 0.4               # room light / evening webcam

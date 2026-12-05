@@ -149,3 +149,75 @@ def test_dedupe_then_escalation_pages_backup_once(monkeypatch):
         db.close()
     Base.metadata.drop_all(bind=engine)
     engine.dispose()
+
+
+def test_unassigned_camera_pages_nearest_on_duty_officer_of_its_area(monkeypatch):
+    """No officer linked to the camera: the alert goes to an available / on-duty police officer
+    of the area the camera lies in; off-duty officers and other areas are skipped."""
+    import json as _json
+
+    from backend.models.jurisdiction import Jurisdiction, OfficerJurisdiction, OfficerProfile
+    monkeypatch.setenv("ALERT_DEDUPE_SECONDS", "0")
+    init_db()
+    db = SessionLocal()
+    box = lambda la, ln: _json.dumps({"type": "Polygon", "coordinates": [[  # noqa: E731
+        [ln - .01, la - .01], [ln + .01, la - .01], [ln + .01, la + .01], [ln - .01, la + .01], [ln - .01, la - .01]]]})
+    here = Jurisdiction(code="T-HERE", name_en="Here", level="thana", geojson=box(23.8, 90.4))
+    there = Jurisdiction(code="T-THERE", name_en="There", level="thana", geojson=box(24.5, 91.0))
+    db.add_all([here, there, Camera(camera_id="cam_area", name="Cam Area", lat=23.8, lng=90.4)])
+    db.flush()
+    for name, area, duty in [("sleepy", here, "off_duty"), ("ready", here, "available"), ("faraway", there, "available")]:
+        u = User(username=name, email=f"{name}@t", hashed_password="x", role="police")
+        db.add(u)
+        db.flush()
+        db.add_all([OfficerProfile(user_id=u.id, station_id=area.id, duty_status=duty),
+                    OfficerJurisdiction(user_id=u.id, jurisdiction_id=area.id)])
+    db.commit()
+    officers, how = od.officers_for_alert(db, "cam_area")
+    assert [u.username for u in officers] == ["ready"] and how == "area"
+    db.close()
+
+    loop = asyncio.get_event_loop_policy().new_event_loop()
+    with patch.object(ad, "broadcast_live_event", new=AsyncMock(side_effect=lambda **kw: dict(kw.get("extra") or {}))), \
+         patch.object(ad.manager, "broadcast", new=AsyncMock()):
+        res = loop.run_until_complete(ad.dispatch_alert(
+            alert_type="WEAPON_DETECTED", severity="critical", camera_id="cam_area"))
+    assert [o["name"] for o in res["payload"]["assigned_officers"]] == ["ready"]
+    db = SessionLocal()
+    inc = db.query(Incident).filter(Incident.alert_id == res["alert_id"]).first()
+    assert inc is None or inc.assigned_name == "ready"
+    db.close()
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+
+
+def test_seed_police_links_officers_to_camera_and_map_shows_them(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    from backend.api.map_routes import get_map_police
+    monkeypatch.setenv("SEED_OFFICER_PASSWORD", "test-only-pass")
+    init_db()
+    db = SessionLocal()
+    db.add(Camera(camera_id="laptop", name="Laptop Camera", lat=23.8103, lng=90.4125))
+    db.commit()
+    db.close()
+    spec = importlib.util.spec_from_file_location("seed_police", Path(__file__).resolve().parents[2] / "scripts" / "seed_police.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.seed("laptop", 2)
+    mod.seed("laptop", 2)                                  # idempotent
+
+    db = SessionLocal()
+    officers, how = od.officers_for_alert(db, "laptop")
+    assert [u.username for u in officers] == ["police_laptop_1", "police_laptop_2"] and how == "camera"
+    cam = db.query(Camera).filter(Camera.camera_id == "laptop").first()
+    assert cam.jurisdiction_id is not None
+    data = get_map_police(db=db, user=None)
+    assert [s["name"] for s in data["stations"]] == ["Laptop Camera Police Station"]
+    by_name = {o["username"]: o for o in data["officers"]}
+    assert by_name["police_laptop_1"]["cameras"] == ["laptop"]
+    assert by_name["police_laptop_1"]["location_source"] == "gps" and "phone" not in by_name["police_laptop_1"]
+    db.close()
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()

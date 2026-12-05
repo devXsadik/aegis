@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Card, Icons, Tag, Empty, Seg, Modal, Stat, useConfirm } from '../components/ui'
-import { resolveIp, addCamera, fetchCameraDevices, updateCamera, liveStreamUrl, deleteCamera, fetchUsers, fetchCameraOfficerMap, setCameraOfficers } from '../services/api'
+import { resolveIp, addCamera, locateCamera, fetchCameraDevices, updateCamera, liveStreamUrl, deleteCamera, fetchUsers, fetchCameraOfficerMap, setCameraOfficers } from '../services/api'
 import { useToast } from '../components/Toast'
 import { can } from '../lib/permissions'
 import { AddCameraModal } from '../components/AddCameraModal'
-import { cameraForDevice, slug } from '../lib/cameras'
+import { cameraForDevice, geoLabel, isLocalDevice, slug } from '../lib/cameras'
+import { detectCameraLocation } from '../lib/geolocate'
 import { CameraHealth, CameraImportModal, CameraRegistryModal } from '../components/CameraRegistry'
 
 // Status comes only from what the system really knows: the pipeline heartbeat and the enabled flag.
@@ -148,11 +149,29 @@ export function Cameras({ ctx }) {
     return () => clearInterval(timer)
   }, [cameras])
 
+  const [locating, setLocating] = useState(null)
+  // Position a camera: this computer's own location for its webcams, else IP geolocation.
+  const detectLocation = async (cam, { quiet = false } = {}) => {
+    setLocating(cam.camera_id)
+    try {
+      const { camera, note } = await detectCameraLocation(cam, { locateCamera, isLocalDevice })
+      const where = `${Number(camera.lat).toFixed(5)}, ${Number(camera.lng).toFixed(5)}`
+      toast(`${cam.name || cam.camera_id}: ${where} · ${geoLabel(camera).text}${note ? ` (${note})` : ''}`, note ? 'warn' : 'ok')
+      reloadCameras?.()
+    } catch (e) {
+      if (!quiet) toast(`Could not detect the location: ${e.message}`, 'danger')
+    } finally {
+      setLocating(null)
+    }
+  }
+
   const startDevice = async (d) => {
     try {
-      await addCamera(cameraForDevice(d, cameras))
+      // The server guesses the position from the IP; the browser then gives this computer's real one.
+      const cam = await addCamera(cameraForDevice(d, cameras))
       toast(`"${d.name}" is now in use`, 'ok')
       reloadCameras?.()
+      detectLocation({ ...cam, is_local_device: true }, { quiet: true })
     } catch (e) {
       toast(`Could not start the camera: ${e.message}`, 'danger')
     }
@@ -189,6 +208,12 @@ export function Cameras({ ctx }) {
     <>
       {isAdmin && <button className="btn btn-sm" onClick={() => handleToggle(cam)}>{cam.active ? 'Pause' : 'Resume'}</button>}
       {isAdmin && <button className="btn btn-sm" onClick={() => openAssign(cam)}>Assign officers</button>}
+      {isAdmin && (
+        <button className="btn btn-sm" disabled={locating === cam.camera_id} onClick={() => detectLocation(cam)}
+          title={isLocalDevice(cam) ? "Use this computer's location (the browser asks permission once); falls back to the IP address" : "Guess the position from the camera's IP address (city-level)"}>
+          {locating === cam.camera_id ? 'Detecting…' : 'Detect location'}
+        </button>
+      )}
       {isAdmin && <button className="btn btn-sm" onClick={() => setRegistryId(cam.camera_id)}>Registry</button>}
       {canManage && <button className="btn btn-sm btn-ghost" onClick={() => handleDelete(cam)}>Delete</button>}
     </>
@@ -274,6 +299,7 @@ export function Cameras({ ctx }) {
                   </div>
                   <div className="fleet-meta">{cam.location || 'No location set'}</div>
                   <div className="fleet-meta">Officers: {officerNames(cam)}</div>
+                  <div className="fleet-meta">GPS: <span className="mono">{fmtGps(cam)}</span> · <span className={`geo-${geoLabel(cam).tone}`}>{geoLabel(cam).text}</span></div>
                   {(isAdmin || canManage) && <div className="fleet-actions">{actions(cam)}</div>}
                 </div>
               </div>
@@ -296,7 +322,7 @@ export function Cameras({ ctx }) {
                     <td>{cam.fps != null ? `${Number(cam.fps).toFixed(1)} fps` : '—'}</td>
                     <td>{cam.threat != null ? cam.threat : '—'}</td>
                     <td>{officerNames(cam)}</td>
-                    <td className="mono">{fmtGps(cam)}</td>
+                    <td><span className="mono">{fmtGps(cam)}</span><div className={`meta geo-${geoLabel(cam).tone}`}>{geoLabel(cam).text}</div></td>
                     {(isAdmin || canManage) && <td><div className="cell-actions">{actions(cam)}</div></td>}
                   </tr>
                 ))}

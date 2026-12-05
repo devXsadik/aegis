@@ -132,6 +132,15 @@ export async function resolveIp(url) {
   return apiFetch(`/cameras/resolve-ip?url=${encodeURIComponent(url)}`);
 }
 
+/** Detect a camera's position: body {lat, lng, accuracy_m} = this computer's location (browser);
+ *  no body = IP geolocation on the server (city-level). */
+export async function locateCamera(cameraId, body = null) {
+  return apiFetch(`/cameras/${encodeURIComponent(cameraId)}/locate`, {
+    method: 'POST',
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
 export async function addCamera(data) {
   return apiFetch('/cameras/', {
     method: 'POST',
@@ -209,6 +218,11 @@ export async function fetchMapCameras() {
 /** Subjects followed from camera to camera, each with its sightings in time order (lines on the map). */
 export async function fetchMapPaths(hours = 24) {
   return apiFetch(`/map/paths?hours=${hours}`);
+}
+
+/** Police stations and officers (GPS or station position) with the cameras each one covers. */
+export async function fetchMapPolice() {
+  return apiFetch('/map/police');
 }
 
 export async function fetchMapEvents(hours = 24, types = '') {

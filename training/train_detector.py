@@ -44,12 +44,36 @@ def _device(cfg: dict) -> str:
     return "cpu"
 
 
+def split_leaks(root: Path) -> dict:
+    """Images of the val / test split that are also in train (same file name or same bytes).
+    A model scored on images it trained on reports memory, not detection: weapons_all had
+    val == train, scored mAP50 0.84, and fired on 18 of 24 no-weapon webcam frames."""
+    import hashlib
+
+    def files(split):
+        d = root / "images" / split
+        return [p for p in d.iterdir() if p.is_file()] if d.is_dir() else []
+
+    train = files("train")
+    names = {p.stem for p in train}
+    digests = {hashlib.sha1(p.read_bytes()).hexdigest() for p in train}
+    out = {}
+    for split in ("val", "test"):
+        held = files(split)
+        leaked = [p.name for p in held if p.stem in names or hashlib.sha1(p.read_bytes()).hexdigest() in digests]
+        if held:
+            out[split] = {"images": len(held), "also_in_train": len(leaked), "examples": leaked[:5]}
+    return out
+
+
 def main(argv=None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--data", required=True)
     ap.add_argument("--config", default=str(Path(__file__).parent / "configs" / "detector.yaml"))
     ap.add_argument("--out", default="runs")
     ap.add_argument("--install", default="", help="Copy best.pt (+ labels.json) to this path when done")
+    ap.add_argument("--allow-leak", action="store_true",
+                    help="train even though val/test images are also in train (the score is then meaningless)")
     args = ap.parse_args(argv)
     cfg = load_yaml(args.config)
     seed_everything(cfg.get("seed", 13))
@@ -61,6 +85,15 @@ def main(argv=None) -> dict:
     src_yaml = (root / "data.yaml").read_text()
     data_yaml = out / "data.yaml"
     data_yaml.write_text(src_yaml.replace("path: .", f"path: {root.resolve()}", 1))
+    leaks = split_leaks(root)
+    bad = {s: v for s, v in leaks.items() if v["also_in_train"]}
+    if bad:
+        msg = "; ".join(f"{s}: {v['also_in_train']} of {v['images']} images also in train (e.g. {', '.join(v['examples'])})"
+                        for s, v in bad.items())
+        if not args.allow_leak:
+            raise SystemExit(f"Hold-out split leaks into train — {msg}. Fix the split, or pass --allow-leak "
+                             "(then never --install it on the strength of its score).")
+        print(f"WARNING: {msg}. The reported score is memory, not detection.")
 
     weights = _resolve_weights(cfg.get("weights", "yolov8s.pt"))
     device = _device(cfg)

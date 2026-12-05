@@ -1,4 +1,4 @@
-.PHONY: tour tour-reset webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy
+.PHONY: tour tour-reset police webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy
 
 setup:
 	./scripts/setup.sh
@@ -8,11 +8,18 @@ demo: run
 run all:
 	./run.sh $(ARGS)
 
+# run.sh first (its trap stops the pipeline supervisor), then the pipeline itself (it records its
+# pid in .run/pipeline.lock), then whatever still holds the ports. Ports alone left pipelines running.
 stop:
+	@if [ -f .run/run.pid ]; then kill $$(cat .run/run.pid) 2>/dev/null || true; rm -f .run/run.pid; fi
+	@if [ -s .run/pipeline.lock ]; then \
+	  pid=$$(cat .run/pipeline.lock); \
+	  if kill -0 $$pid 2>/dev/null; then kill $$pid 2>/dev/null; sleep 3; kill -9 $$pid 2>/dev/null || true; fi; \
+	fi
 	@for port in 8000 5173; do \
 	  lsof -tiTCP:$$port -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true; \
 	done
-	@echo "Stopped processes on :8000 and :5173"
+	@echo "Stopped run.sh, the pipeline and processes on :8000 and :5173"
 
 test:
 	pytest tests/unit/ -v
@@ -35,6 +42,9 @@ tour:
 
 tour-reset:
 	python scripts/seed_feature_tour.py --reset
+
+police:
+	python scripts/seed_police.py
 
 # ---- Docker (full stack: Postgres, Redis, API, AI pipeline, dashboard) ----
 docker-build:

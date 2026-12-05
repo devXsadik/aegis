@@ -36,15 +36,27 @@ const alertIcon = (g, fresh) => L.divIcon({
   iconSize: [30, 30], iconAnchor: [15, 15],
 })
 
+const DUTY_COLOR = { available: '#22a06b', on_duty: '#1e5bd8', busy: '#d9822b', off_duty: '#7a7f87' }
+const initials = (name) => String(name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase()
+
+const officerIcon = (o) => L.divIcon({
+  className: 'officer-pin',
+  html: `<span style="background:${DUTY_COLOR[o.duty_status] || DUTY_COLOR.off_duty}">${esc(initials(o.name))}</span>`,
+  iconSize: [26, 26], iconAnchor: [13, 13],
+})
+
+const stationIcon = L.divIcon({ className: '', html: '<div class="ops-station">★</div>', iconSize: [24, 24], iconAnchor: [12, 12] })
+
 export function OpsMap({
   cameras, statusOf, groups, layers, selectedId, focus, editId, placingId,
   onSelectCamera, onSelectGroup, onMoveCamera, onPlace, fitKey,
   plans = [], planEditId = null, onPlanBounds, viewRef,
   paths = [], selectedPathId = null, onSelectPath, fitPath = null,
+  police = null,
 }) {
   const hostRef = useRef(null)
   const mapRef = useRef(null)
-  const layerRef = useRef({ cams: null, alerts: null, heat: null, fov: null, plans: null, planEdit: null, paths: null })
+  const layerRef = useRef({ cams: null, alerts: null, heat: null, fov: null, plans: null, planEdit: null, paths: null, police: null })
   const cbRef = useRef({})
   const tiles = useRef({ ok: 0, err: 0 })
   const [offline, setOffline] = useState(false)
@@ -63,6 +75,7 @@ export function OpsMap({
     lr.heat = L.layerGroup().addTo(map)
     lr.fov = L.layerGroup().addTo(map)
     lr.paths = L.layerGroup().addTo(map)          // lines under the camera markers, stops above them
+    lr.police = L.layerGroup().addTo(map)
     lr.cams = L.layerGroup().addTo(map)
     lr.alerts = L.layerGroup().addTo(map)
     map.on('click', (e) => cbRef.current.onPlace?.(e.latlng.lat, e.latlng.lng))
@@ -161,6 +174,34 @@ export function OpsMap({
       })
     })
   }, [paths, layers.paths, selectedPathId])
+
+  // police: stations (★), officers coloured by duty status, a dashed line to each camera they cover
+  useEffect(() => {
+    const lr = layerRef.current
+    lr.police.clearLayers()
+    if (!police) return
+    const camPos = new Map(cameras.map((c) => [c.camera_id, c]))
+    police.stations.forEach((s) => {
+      L.marker([s.lat, s.lng], { icon: stationIcon, zIndexOffset: 50 })
+        .bindTooltip(`<b>${esc(s.name)}</b>${s.name_bn ? `<br>${esc(s.name_bn)}` : ''}`, { direction: 'top', offset: [0, -10] })
+        .addTo(lr.police)
+    })
+    police.officers.forEach((o) => {
+      const color = DUTY_COLOR[o.duty_status] || DUTY_COLOR.off_duty
+      o.cameras.forEach((id) => {
+        const c = camPos.get(id)
+        if (!c) return
+        L.polyline([[o.lat, o.lng], [c.plat, c.plng]], { color, weight: 2, opacity: 0.8, dashArray: '5 6', interactive: false }).addTo(lr.police)
+      })
+      const where = o.location_source === 'gps' ? `GPS ${o.seen ? clock(o.seen) : ''}` : 'at station (no recent GPS)'
+      const covers = o.cameras.map((id) => camPos.get(id)?.name || id).join(', ')
+      L.marker([o.lat, o.lng], { icon: officerIcon(o), zIndexOffset: 400 })
+        .bindTooltip(`<b>${esc(o.rank ? `${o.rank} ` : '')}${esc(o.name)}</b>${o.badge_no ? ` · ${esc(o.badge_no)}` : ''}`
+          + `<br>${esc(String(o.duty_status).replace('_', ' '))} · ${esc(where)}`
+          + `${o.station ? `<br>${esc(o.station)}` : ''}${covers ? `<br>Covers: ${esc(covers)}` : ''}`, { direction: 'top', offset: [0, -12] })
+        .addTo(lr.police)
+    })
+  }, [police, cameras])
 
   // zoom to a subject's whole path when it is picked in the list
   useEffect(() => {

@@ -48,10 +48,12 @@ cleanup() {
       lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | xargs kill -9 2>/dev/null || true
     fi
   done
+  rm -f .run/run.pid
   echo "Stopped."
   exit 0
 }
 trap cleanup INT TERM EXIT
+mkdir -p .run && echo $$ > .run/run.pid        # `make stop` ends this script (and so its pipeline)
 
 echo "============================================"
 echo "  Aegis Command Center — Full System"
@@ -157,6 +159,10 @@ supervise_pipeline() {
     code=0
     $PYTHON main.py "$@" 2>&1 | tee -a logs/pipeline.out || code=${PIPESTATUS[0]}
     [ "$code" -eq 0 ] && return 0                       # clean exit (e.g. finished a file)
+    if [ "$code" -eq 3 ]; then                          # utils/system/single_instance.py
+      echo "✗ Another pipeline is already running. Stop everything with: make stop"
+      return 1
+    fi
     if [ $(( $(date +%s) - t0 )) -lt 20 ]; then fast=$((fast + 1)); else fast=0; delay=3; fi
     if [ "$fast" -ge 5 ]; then
       echo "✗ Pipeline keeps crashing right after start (code $code). See logs/pipeline.out"
