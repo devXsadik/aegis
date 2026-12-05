@@ -88,3 +88,32 @@ def test_person_missed_in_one_ai_frame_keeps_their_box_where_it_was():
     # One missed detection: the tracker's predicted box has drifted, the shown box must not follow
     img = ov.render(_blank(), _ctx([FakeTrack(1, (400, 100, 500, 300), since=1)]), 1.0, 0.2)
     assert img.any() and ov._shown[1] == [100.0, 100.0, 200.0, 300.0]
+
+
+def _armed_ctx(tracks, weapons):
+    ctx = _ctx(tracks)
+    ctx.confirmed_weapons = weapons
+    return ctx
+
+
+def test_confirmed_weapon_gets_its_own_red_box():
+    weapon = {"bbox": [400, 150, 460, 260], "score": 0.72, "class_name": "ramda"}
+    img = StreamOverlay().render(_blank(), _armed_ctx([], {-1: weapon}), 1.0, 0.0)
+    px = img[200, 400]                                         # on the weapon box's left edge
+    assert px[2] > 150 and px[2] > px[1]                       # red (BGR)
+    assert not img[200, 300].any()                             # nothing outside it
+
+
+def test_weapon_box_held_between_confirmed_hits_then_dropped():
+    ov = StreamOverlay()
+    weapon = {"bbox": [400, 150, 460, 260], "score": 0.7, "class_name": "churi"}
+    ov.render(_blank(), _armed_ctx([], {-1: weapon}), 1.0, 0.0)
+    assert ov.render(_blank(), _armed_ctx([], {}), 1.0, 0.5)[200, 400].any()   # missed one frame: kept
+    assert not ov.render(_blank(), _armed_ctx([], {}), 1.0, 3.0).any()        # gone for 3 s: dropped
+
+
+def test_armed_person_and_weapon_both_marked():
+    weapon = {"bbox": [130, 150, 160, 230], "score": 0.8, "class_name": "churi"}
+    img = StreamOverlay().render(_blank(), _armed_ctx([FakeTrack(1, (100, 100, 200, 300))], {1: weapon}), 1.0, 0.0)
+    person_edge, weapon_edge = img[250, 100], img[190, 130]
+    assert person_edge[2] > person_edge[1] and weapon_edge[2] > weapon_edge[1]
