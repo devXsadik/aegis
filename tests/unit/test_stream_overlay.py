@@ -117,3 +117,27 @@ def test_armed_person_and_weapon_both_marked():
     img = StreamOverlay().render(_blank(), _armed_ctx([FakeTrack(1, (100, 100, 200, 300))], {1: weapon}), 1.0, 0.0)
     person_edge, weapon_edge = img[250, 100], img[190, 130]
     assert person_edge[2] > person_edge[1] and weapon_edge[2] > weapon_edge[1]
+
+
+def test_weapon_label_never_names_the_type(monkeypatch):
+    texts = []
+    import core.visualization.stream_overlay as so
+    real = so.cv2.putText
+    monkeypatch.setattr(so.cv2, "putText", lambda img, text, *a, **k: (texts.append(text), real(img, text, *a, **k))[1])
+    weapon = {"bbox": [130, 150, 160, 230], "score": 0.8, "class_name": "ramda"}
+    StreamOverlay().render(_blank(), _armed_ctx([FakeTrack(1, (100, 100, 200, 300))], {1: weapon}), 1.0, 0.0)
+    assert "CRIMINAL  ARMED" in texts and any(t.startswith("WEAPON") for t in texts)
+    assert not any("ramda" in t for t in texts)
+
+
+def test_armed_criminal_stays_red_after_the_weapon_is_gone(monkeypatch):
+    texts = []
+    import core.visualization.stream_overlay as so
+    real = so.cv2.putText
+    monkeypatch.setattr(so.cv2, "putText", lambda img, text, *a, **k: (texts.append(text), real(img, text, *a, **k))[1])
+    ctx = _ctx([FakeTrack(1, (100, 100, 200, 300))])
+    ctx.armed_criminals = {1: {"score": 0.8}}
+    img = StreamOverlay().render(_blank(), ctx, 1.0, 0.0)
+    assert texts == ["CRIMINAL  ARMED"]
+    edge = img[200, 100]
+    assert edge[2] > edge[1]                                   # red

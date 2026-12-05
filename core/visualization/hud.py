@@ -238,7 +238,7 @@ def render_full_hud(frame, ctx: FrameContext, start_time: float,
     # Weapon boxes
     for w in ctx.weapon_detections:
         wx1, wy1, wx2, wy2 = w["bbox"]
-        frame = draw_box(frame, wx1, wy1, wx2, wy2, f"{w.get('class_name', 'weapon').upper()} {w['score']:.0%}", (0, 0, 255))
+        frame = draw_box(frame, wx1, wy1, wx2, wy2, f"WEAPON {w['score']:.0%}", (0, 0, 255))  # type never shown
 
     # Vehicle boxes + plate annotations
     for v in ctx.vehicle_detections:
@@ -277,8 +277,8 @@ def render_full_hud(frame, ctx: FrameContext, start_time: float,
         # Determine color and status
         if is_criminal:
             color, status = (0, 0, 255), "WATCHLIST MATCH"
-        elif track_id in ctx.confirmed_weapons:
-            color, status = (0, 0, 255), "Weapon (confirmed)"
+        elif track_id in ctx.confirmed_weapons or track_id in getattr(ctx, "armed_criminals", {}):
+            color, status = (0, 0, 255), "CRIMINAL (armed)"
         elif track_id in getattr(ctx, "associates", {}):
             contact = ctx.associates[track_id]
             color = (0, 0, 255) if contact["level"] >= 2 else (0, 165, 255)

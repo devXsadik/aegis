@@ -8,7 +8,7 @@ covered a quarter of the picture. This draws only what the operator needs on the
   watchlist, armed or followed from another camera), with corner accents so it reads at a glance;
 * a small label chip: "Person" for everyone, the watchlist name for a match, "TRACKING <who>" for a
   red-alert subject recognised again by appearance;
-* a red box on the weapon itself once it is confirmed (4-of-6 frames), labelled with its kind and
+* a red box on the weapon itself once it is confirmed (4-of-6 frames), labelled "WEAPON" and its
   score. Confirmation holds only on frames the weapon is seen in, so the box (and the person's
   ARMED label) is kept for WEAPON_HOLD seconds after the last confirmed hit instead of blinking.
 
@@ -98,13 +98,14 @@ class StreamOverlay:
                 continue
             name = ctx.identities.get(tid, "Unknown")
             contact = getattr(ctx, "associates", {}).get(tid)
-            if tid in ctx.criminal_ids or tid in ctx.confirmed_weapons or tid in weapons:
+            armed = (tid in ctx.confirmed_weapons or tid in weapons
+                     or tid in getattr(ctx, "armed_criminals", ()))
+            if tid in ctx.criminal_ids or armed:
                 color = RED
                 if tid in ctx.criminal_ids:
-                    label = f"WATCHLIST  {name}"
+                    label = f"WATCHLIST  {name}" + ("  ARMED" if armed else "")
                 else:
-                    kind = weapons[tid]["hit"].get("class_name") if tid in weapons else None
-                    label = f"ARMED  {kind}" if kind and kind != "weapon" else "ARMED"
+                    label = "CRIMINAL  ARMED"         # stays after the weapon is hidden; type never shown
             elif tid in getattr(ctx, "tracked", ()):
                 color, label = RED, f"TRACKING  {ctx.tracked[tid].label}"
             elif contact is not None:
@@ -125,7 +126,7 @@ class StreamOverlay:
                 continue
             hit = wpn["hit"]
             score = hit.get("score")
-            text = f"WEAPON  {hit.get('class_name') or 'weapon'}" + (f"  {float(score):.0%}" if score is not None else "")
+            text = "WEAPON" + (f"  {float(score):.0%}" if score is not None else "")
             cv2.rectangle(img, (x1, y1), (x2, y2), RED, thick + 1)
             self._label(img, text, x1, y1, RED, font, thick)
         return img

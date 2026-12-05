@@ -26,7 +26,7 @@ class OutputStage(PipelineStage):
                  alarm_callback=None, enabled: bool = True, weapon_screen: WeaponScreen | None = None,
                  weapon_confirmer: WeaponConfirmer | None = None,
                  ptz_follow: bool = False, static_filter: StaticObjectFilter | None = None,
-                 associates: AssociateMonitor | None = None):
+                 associates: AssociateMonitor | None = None, armed_forget_seconds: float = 10.0):
         super().__init__(name="output", enabled=enabled)
         self.camera_location = camera_location
         self.evidence_throttle = evidence_throttle_seconds
@@ -48,6 +48,25 @@ class OutputStage(PipelineStage):
         self.associates = associates or AssociateMonitor()
         # Fire/smoke flickers more than weapons do: demand a longer persistence.
         self.fire_confirmer = WeaponConfirmer(window=8, min_hits=5)
+        # A person confirmed with a weapon is an armed criminal for as long as the tracker keeps
+        # them: hiding the weapon, lowering it or turning away does not clear them. Dropped
+        # `armed_forget_seconds` after their track is last seen.
+        self.armed: dict = {}
+        self.armed_forget_seconds = armed_forget_seconds
+
+    def _update_armed(self, ctx, now: float) -> dict:
+        for key, w in ctx.confirmed_weapons.items():
+            if key == UNASSIGNED:
+                continue
+            prev = self.armed.get(key) or {"first": now, "score": 0.0}
+            self.armed[key] = {**prev, "last_armed": now, "seen": now, "score": max(prev["score"], float(w["score"]))}
+        alive = {t.track_id for t in ctx.tracks if t.is_confirmed()}
+        for key in list(self.armed):
+            if key in alive:
+                self.armed[key]["seen"] = now
+            elif now - self.armed[key]["seen"] > self.armed_forget_seconds:
+                del self.armed[key]
+        return {k: v for k, v in self.armed.items() if k in alive}
 
     def process(self, ctx: FrameContext) -> FrameContext:
         now = ctx.timestamp
@@ -68,6 +87,7 @@ class OutputStage(PipelineStage):
         assigned = self.static_filter.filter(assigned, now)
         confirmed_keys = self.weapon_confirmer.update(assigned)
         ctx.confirmed_weapons = {k: self.weapon_confirmer.confirmed_detection(k, assigned[k]) for k in confirmed_keys}
+        ctx.armed_criminals = self._update_armed(ctx, now)
 
         best_fire = max(ctx.fire_detections, key=lambda d: d["score"], default=None)
         fire_keys = self.fire_confirmer.update({"fire": best_fire} if best_fire else {})
@@ -114,8 +134,8 @@ class OutputStage(PipelineStage):
             if tid in ctx.criminal_ids:
                 name = ctx.identities.get(tid, "Unknown")
                 subjects.append((tid, box, f"name:{name}", name, "CRIMINAL_DETECTED", name))
-            elif tid in ctx.confirmed_weapons:
-                subjects.append((tid, box, f"armed:{camera_id}:{tid}", "Armed person", "WEAPON_DETECTED", None))
+            elif tid in ctx.confirmed_weapons or tid in ctx.armed_criminals:
+                subjects.append((tid, box, f"armed:{camera_id}:{tid}", "Armed criminal", "WEAPON_DETECTED", None))
             else:
                 others.append((tid, box))
 
@@ -165,8 +185,9 @@ class OutputStage(PipelineStage):
             is_criminal = track_id in ctx.criminal_ids
             is_suspicious = track_id in ctx.suspicious_tracks
             reasons = ctx.suspicious_tracks.get(track_id, [])
-            has_weapon = track_id in ctx.confirmed_weapons
-            alert = is_criminal or has_weapon or is_suspicious
+            has_weapon = track_id in ctx.confirmed_weapons             # weapon confirmed on this frame
+            armed = has_weapon or track_id in ctx.armed_criminals      # armed criminal: weapon seen on this track
+            alert = is_criminal or armed or is_suspicious
 
             if is_criminal:
                 self.notifications.criminal_detected(
@@ -195,13 +216,13 @@ class OutputStage(PipelineStage):
                     raised=bool(ctx.confirmed_weapons[track_id].get("raised")),
                 )
 
-            if is_criminal or has_weapon:
+            if is_criminal or armed:
                 self.capturer.capture(
                     f"track_{track_id}", now, ctx.frame, (x1, y1, x2, y2),
                     alert_type="CRIMINAL_DETECTED" if is_criminal else "WEAPON_DETECTED",
                     track_id=track_id, person_name=name if is_criminal else None,
                     confidence=(ctx.identity_conf.get(track_id) if is_criminal
-                                else ctx.confirmed_weapons[track_id]["score"]),
+                                else (ctx.confirmed_weapons.get(track_id) or ctx.armed_criminals[track_id])["score"]),
                     **capture_meta,
                 )
 
@@ -226,7 +247,7 @@ class OutputStage(PipelineStage):
                     camera_name=ctx.camera_name, camera_lat=ctx.camera_lat, camera_lng=ctx.camera_lng,
                 )
                 if (contact["level"] >= LEVEL_CRIMINAL or self.capturer.include_suspicious) \
-                        and not (is_criminal or has_weapon or target):
+                        and not (is_criminal or armed or target):
                     self.capturer.capture(
                         f"track_{track_id}", now, ctx.frame, (x1, y1, x2, y2),
                         alert_type="ASSOCIATE_CRIMINAL" if contact["level"] >= LEVEL_CRIMINAL else "ASSOCIATE_SUSPICIOUS",
@@ -247,7 +268,7 @@ class OutputStage(PipelineStage):
                     camera_lat=ctx.camera_lat,
                     camera_lng=ctx.camera_lng,
                 )
-                if self.capturer.include_suspicious and not (is_criminal or has_weapon or target):
+                if self.capturer.include_suspicious and not (is_criminal or armed or target):
                     self.capturer.capture(
                         f"track_{track_id}", now, ctx.frame, (x1, y1, x2, y2),
                         alert_type="SUSPICIOUS_BEHAVIOR", track_id=track_id,
@@ -260,7 +281,7 @@ class OutputStage(PipelineStage):
                         target=save_evidence_db,
                         args=(
                             location, track_id, name,
-                            is_criminal, has_weapon, is_suspicious,
+                            is_criminal, armed, is_suspicious,
                             reasons, ctx.frame.copy(), roi.copy(),
                         ),
                         daemon=True,

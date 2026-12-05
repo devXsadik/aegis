@@ -169,16 +169,17 @@ def test_weapon_alert_names_the_kind_seen_most_and_a_raised_arm(stage):
         w = {**_weapon((150, 55, 180, 95)), "class_name": name}
         stage.process(ctx(now + i, tracks=[Track(7)], weapon_detections=[w], poses=raised))
     (a,) = sent(stage)
-    assert "blade (churi)" in a["message"] and "RAISED" in a["message"] and "(in hand)" in a["message"]
+    assert "churi" not in a["message"] and "blade" not in a["message"] and "WEAPON DETECTED" in a["message"] and "RAISED" in a["message"] and "(in hand)" in a["message"]
     assert a["weapon_class"] == "churi" and a["target_key"] == "armed:gate_1:7"
 
 
-def test_firearm_is_spelled_out(stage):
+def test_weapon_type_is_never_named(stage):
     now = time.time()
     for i in range(4):
         w = {**_weapon(), "class_name": "pistol"}
         stage.process(ctx(now + i, tracks=[Track(7)], weapon_detections=[w], poses=_hand_at(160, 200)))
-    assert "FIREARM (pistol)" in sent(stage)[0]["message"]
+    msg = sent(stage)[0]["message"]
+    assert msg.startswith("WEAPON DETECTED") and "pistol" not in msg and "FIREARM" not in msg
 
 
 def test_a_weapon_shaped_fixture_nobody_holds_alerts_once_then_stays_quiet(stage):
@@ -253,3 +254,46 @@ def test_runtime_config_changes_the_meeting_times(stage):
     assert (stage.associates.suspicious_seconds, stage.associates.criminal_seconds) == (60, 180)
     apply_runtime_config(pipe, {"associate_suspicious_seconds": 5})        # out of range: ignored
     assert stage.associates.suspicious_seconds == 60
+
+
+# ——— an armed person is a criminal ———
+
+def _arm(stage, now, tid=7):
+    for i in range(4):                                       # confirmed on the 4th of 6 frames
+        stage.process(ctx(now + i, tracks=[Track(tid)], weapon_detections=[_weapon()], poses=_hand_at(160, 200)))
+
+
+def test_armed_person_is_flagged_criminal_in_the_alert(stage):
+    _arm(stage, time.time())
+    (a,) = [a for a in sent(stage) if a["alert_type"] == "WEAPON_DETECTED"]
+    assert "ARMED CRIMINAL" in a["message"] and a["target_label"] == "Armed criminal"
+
+
+def test_armed_person_stays_a_criminal_after_the_weapon_is_hidden(stage):
+    stage.cross_camera = RecordingCrossCamera()
+    now = time.time()
+    _arm(stage, now)
+    stage.capturer.capture.reset_mock()
+    out = None
+    for i in range(4, 10):                                   # weapon put away: no detections
+        out = stage.process(ctx(now + i, tracks=[Track(7)]))
+    assert 7 in out.armed_criminals and not out.confirmed_weapons
+    assert stage.cross_camera.calls[-1][0] == ["armed:gate_1:7"]          # still followed
+    assert stage.capturer.capture.call_args.kwargs["alert_type"] == "WEAPON_DETECTED"
+    assert out.live_flags == [{"type": "WEAPON_DETECTED", "label": "Armed criminal", "origin": ""}]
+
+
+def test_armed_status_ends_when_the_person_is_gone(stage):
+    now = time.time()
+    _arm(stage, now)
+    stage.process(ctx(now + 5, tracks=[]))
+    out = stage.process(ctx(now + 5 + stage.armed_forget_seconds + 1, tracks=[]))
+    assert out.armed_criminals == {} and stage.armed == {}
+
+
+def test_weapon_nobody_holds_flags_no_criminal(stage):
+    now = time.time()
+    for i in range(6):
+        stage.process(ctx(now + i, weapon_detections=[_weapon((500, 300, 530, 340), 0.9)]))
+    assert stage.armed == {}
+    assert all("ARMED CRIMINAL" not in a["message"] for a in sent(stage))

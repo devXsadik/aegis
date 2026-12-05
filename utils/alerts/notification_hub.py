@@ -178,10 +178,13 @@ class NotificationHub:
             return
 
         self._sound_alarm()
-        what = weapon_description(weapon_class)
-        headline = "WEAPON DETECTED" + (f": {what}" if what else "") + WEAPON_HELD_NOTE.get(held, "")
+        # The weapon type is never shown (operator's choice: the model's type guesses were unreliable);
+        # `weapon_class` still rides in the alert data for the false-detection review queue.
+        headline = "WEAPON DETECTED" + WEAPON_HELD_NOTE.get(held, "")
         if raised:
             headline += " — RAISED (threatening posture)"
+        if track_number(track_id) is not None:          # a person holds it: they are now a criminal subject
+            headline += " — person flagged as ARMED CRIMINAL"
         dispatch_alert(
             alert_type="WEAPON_DETECTED",
             severity="critical",
@@ -193,7 +196,7 @@ class NotificationHub:
             camera_lng=camera_lng,
             message=self._geo_message(headline, camera_location, camera_id, camera_lat, camera_lng),
             target_key=f"armed:{camera_id}:{track_number(track_id)}" if track_number(track_id) is not None else None,
-            target_label="Armed person" + (f" ({weapon_class})" if weapon_class else ""),
+            target_label="Armed criminal",
             weapon_class=weapon_class,
         )
 

@@ -18,7 +18,7 @@ const STATUS = {
 }
 
 // Red alerts in view right now, as reported by the camera itself.
-const FLAG = { CRIMINAL_DETECTED: 'WATCHLIST', WEAPON_DETECTED: 'ARMED', PERSON_TRACKED: 'TRACKING' }
+const FLAG = { CRIMINAL_DETECTED: 'WATCHLIST', WEAPON_DETECTED: 'ARMED CRIMINAL', PERSON_TRACKED: 'TRACKING' }
 
 export const ExpandIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
