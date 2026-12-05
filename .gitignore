@@ -60,3 +60,7 @@ data/datasets/
 datasets/
 models/registry/
 evidence/items/
+
+*.db-shm
+*.db-wal
+.run/
