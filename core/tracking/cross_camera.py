@@ -114,12 +114,16 @@ class CrossCameraTracker:
                 best, best_sim = key, sim
         return best, best_sim
 
-    def step(self, camera_id: str, location: str, now: float, frame, subjects: list, others: list) -> dict:
+    def step(self, camera_id: str, location: str, now: float, frame, subjects: list, others: list,
+             learn: Optional[set] = None) -> dict:
         """One frame of one camera.
 
         `subjects`: [(track_id, box, key, label, alert_type, person_name)] — people with a live red alert.
         `others`: [(track_id, box)] — everyone else in view.
         Returns {track_id: Target} for the others that match a subject seen earlier or elsewhere.
+        `learn`: subject keys whose look may be added to their gallery this frame (None = all). An
+        armed person is only sampled while the weapon is seen: between frames the tracker id can move
+        to a bystander, whose look would then make HIM a followed subject everywhere.
         """
         if not self.enabled:
             return {}
@@ -135,7 +139,7 @@ class CrossCameraTracker:
                 t.seen(camera_id, location, now)
                 t.direct[camera_id] = now
                 t.own.add((camera_id, track_id))
-                if budget and now - t.sampled >= 1.5:
+                if (learn is None or key in learn) and budget and now - t.sampled >= 1.5:
                     emb = self._embed(frame, box)
                     if emb is not None:
                         budget -= 1

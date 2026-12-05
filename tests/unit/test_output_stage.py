@@ -34,6 +34,18 @@ class NoCrossCamera:
         return {}
 
 
+def _look(crop):
+    """Fake appearance model: the crop's mean colour as a unit vector (people = painted boxes)."""
+    v = crop.reshape(-1, 3).mean(axis=0) + 1.0
+    return (v / np.linalg.norm(v)).astype(np.float32)
+
+
+def _painted(colour, box=(100, 50, 200, 350)):
+    f = np.zeros((480, 640, 3), np.uint8)
+    f[box[1]:box[3], box[0]:box[2]] = colour
+    return f
+
+
 @pytest.fixture
 def stage(monkeypatch):
     saved = MagicMock()
@@ -43,6 +55,7 @@ def stage(monkeypatch):
     s.cross_camera = NoCrossCamera()
     s.capturer = MagicMock(include_suspicious=False)
     s.saved = saved
+    s.armed_embed = _look                  # tests never need models/ (CI has none)
     with patch("utils.alerts.notification_hub.dispatch_alert") as dispatch:
         s.dispatch = dispatch
         yield s
@@ -217,8 +230,9 @@ class RecordingCrossCamera(NoCrossCamera):
     def __init__(self):
         self.calls = []
 
-    def step(self, camera_id, location, now, frame, subjects, others):
+    def step(self, camera_id, location, now, frame, subjects, others, learn=None):
         self.calls.append(([s[2] for s in subjects], [o[0] for o in others]))
+        self.learn = learn
         return {}
 
 
@@ -307,3 +321,47 @@ def test_possible_fight_raises_one_alert_for_the_pair(stage):
     assert len(fights) == 1                                   # one per camera per dedupe window
     assert fights[0]["severity"] == "high" and fights[0]["track_id"] == 3
     assert "2 people" in fights[0]["message"]
+
+
+BLUE, RED_SHIRT = (255, 0, 0), (0, 0, 255)
+
+
+def test_armed_status_does_not_follow_the_track_id_to_another_person(stage):
+    """Tracker ID switch (2026-12-05, track 23): the armed man stepped back and another walked up
+    to the camera under the same track id. He must not become "CRIMINAL ARMED"."""
+    now = time.time()
+    for i in range(4):
+        stage.process(ctx(now + i, frame=_painted(BLUE), tracks=[Track(7)], weapon_detections=[_weapon()],
+                          poses=_hand_at(160, 200)))
+    assert 7 in stage.armed
+    out = stage.process(ctx(now + 5, frame=_painted(RED_SHIRT), tracks=[Track(7)]))
+    assert 7 in out.armed_criminals                          # one odd look is not enough
+    out = stage.process(ctx(now + 6, frame=_painted(RED_SHIRT), tracks=[Track(7)]))
+    assert out.armed_criminals == {} and 7 not in stage.armed
+
+
+def test_the_armed_person_themself_stays_armed_with_the_weapon_hidden(stage):
+    now = time.time()
+    for i in range(4):
+        stage.process(ctx(now + i, frame=_painted(BLUE), tracks=[Track(7)], weapon_detections=[_weapon()],
+                          poses=_hand_at(160, 200)))
+    for i in range(4, 30):
+        out = stage.process(ctx(now + i, frame=_painted(BLUE), tracks=[Track(7)]))
+    assert 7 in out.armed_criminals
+
+
+def test_without_the_appearance_model_armed_status_is_short(stage):
+    stage.armed_embed = lambda crop: None
+    now = time.time()
+    _arm(stage, now)
+    assert 7 in stage.process(ctx(now + 5, tracks=[Track(7)])).armed_criminals
+    assert stage.process(ctx(now + 3 + output_mod.ARMED_HOLD_WITHOUT_REID + 1, tracks=[Track(7)])).armed_criminals == {}
+
+
+def test_armed_look_is_learned_only_while_the_weapon_is_seen(stage):
+    stage.cross_camera = RecordingCrossCamera()
+    now = time.time()
+    _arm(stage, now)
+    assert stage.cross_camera.learn == {"armed:gate_1:7"}
+    stage.process(ctx(now + 5, tracks=[Track(7)]))                   # weapon hidden: followed, not learned
+    assert stage.cross_camera.calls[-1][0] == ["armed:gate_1:7"] and stage.cross_camera.learn == set()

@@ -3,7 +3,10 @@ Output Stage — evidence saving and automated multi-channel alert dispatch.
 """
 
 import logging
+import os
 import threading
+
+import numpy as np
 
 from core.pipeline.base import PipelineStage, FrameContext
 from utils.data import save_evidence_db
@@ -12,9 +15,18 @@ from utils.alerts.capture import AlertCapturer
 from utils.alerts.event_publisher import publish_vehicle_detection
 from core.analysis.association import LEVEL_CRIMINAL, AssociateMonitor
 from core.analysis.weapon_confirm import UNASSIGNED, StaticObjectFilter, WeaponConfirmer, WeaponScreen, associate
-from core.tracking.cross_camera import shared_tracker
+from core.tracking.cross_camera import embed as reid_embed, shared_tracker
 
 logger = logging.getLogger("HumanAnalysis")
+
+# Armed status vs tracker ID switches (OutputStage._update_armed). Measured on the 2026-12-05 laptop
+# clips with the person ReID model: the armed person against their own looks 0.69-0.82, the
+# bystander who took over the track id 0.35-0.66 (median 0.49).
+ARMED_SAME_PERSON = float(os.getenv("ARMED_SAME_PERSON", "0.6"))   # median cosine similarity
+ARMED_SWITCH_CHECKS = 2              # checks in a row below it end the armed status
+ARMED_LOOK_EVERY = 1.0               # seconds between appearance looks (~20 ms each)
+ARMED_LOOKS = 5                      # looks remembered while the weapon is held
+ARMED_HOLD_WITHOUT_REID = 5.0        # no appearance model: armed this long after the weapon was seen
 
 
 class OutputStage(PipelineStage):
@@ -52,21 +64,69 @@ class OutputStage(PipelineStage):
         # them: hiding the weapon, lowering it or turning away does not clear them. Dropped
         # `armed_forget_seconds` after their track is last seen.
         self.armed: dict = {}
+        self.armed_embed = reid_embed        # appearance vector of a person crop (tests swap it)
         self.armed_forget_seconds = armed_forget_seconds
 
+    def _crop_embedding(self, ctx, track):
+        """Appearance vector of this track's person in the current frame, or None (small box / no model)."""
+        fh, fw = ctx.frame.shape[:2]
+        x1, y1, x2, y2 = (int(v) for v in track.to_ltrb())
+        x1, y1, x2, y2 = max(0, x1), max(0, y1), min(fw, x2), min(fh, y2)
+        if x2 - x1 < 24 or y2 - y1 < 48:
+            return None
+        try:
+            return self.armed_embed(ctx.frame[y1:y2, x1:x2])
+        except Exception:  # noqa: BLE001 - a failed look must not drop the frame
+            return None
+
     def _update_armed(self, ctx, now: float) -> dict:
+        """Tracks that held a confirmed weapon stay armed criminals for the rest of THEIR track.
+
+        The tracker can hand a track id to someone else (an ID switch: the armed person steps back,
+        another walks up to the camera). Armed status followed the id, so an unarmed bystander was
+        boxed "CRIMINAL ARMED" and photographed as evidence (2026-12-05, track 23). So the armed
+        person's appearance is remembered while they hold the weapon, and while the weapon is not
+        seen the track must still look like them: ARMED_SWITCH_CHECKS checks in a row below
+        ARMED_SAME_PERSON (median similarity to the remembered looks) end the armed status. Without
+        the appearance model it ends ARMED_HOLD_WITHOUT_REID seconds after the weapon was last seen."""
+        tracks = {t.track_id: t for t in ctx.tracks if t.is_confirmed()}
         for key, w in ctx.confirmed_weapons.items():
             if key == UNASSIGNED:
                 continue
-            prev = self.armed.get(key) or {"first": now, "score": 0.0}
-            self.armed[key] = {**prev, "last_armed": now, "seen": now, "score": max(prev["score"], float(w["score"]))}
-        alive = {t.track_id for t in ctx.tracks if t.is_confirmed()}
+            prev = self.armed.get(key) or {"first": now, "score": 0.0, "looks": [], "looked": 0.0, "misses": 0}
+            entry = {**prev, "last_armed": now, "seen": now, "misses": 0,
+                     "score": max(prev["score"], float(w["score"]))}
+            t = tracks.get(key)
+            if t is not None and now - prev["looked"] >= ARMED_LOOK_EVERY and len(prev["looks"]) < ARMED_LOOKS:
+                emb = self._crop_embedding(ctx, t)
+                if emb is not None:
+                    entry["looks"], entry["looked"] = prev["looks"] + [emb], now
+            self.armed[key] = entry
         for key in list(self.armed):
-            if key in alive:
-                self.armed[key]["seen"] = now
-            elif now - self.armed[key]["seen"] > self.armed_forget_seconds:
+            a = self.armed[key]
+            if key not in tracks:
+                if now - a["seen"] > self.armed_forget_seconds:
+                    del self.armed[key]
+                continue
+            a["seen"] = now
+            if key in ctx.confirmed_weapons:
+                continue
+            if not a["looks"]:                       # nothing to compare with: short hold only
+                if now - a["last_armed"] > ARMED_HOLD_WITHOUT_REID:
+                    del self.armed[key]
+                continue
+            if now - a["looked"] < ARMED_LOOK_EVERY:
+                continue
+            emb = self._crop_embedding(ctx, tracks[key])
+            a["looked"] = now
+            if emb is None:
+                continue
+            sim = float(np.median(np.stack(a["looks"]) @ emb))
+            a["misses"] = a["misses"] + 1 if sim < ARMED_SAME_PERSON else 0
+            if a["misses"] >= ARMED_SWITCH_CHECKS:
+                logger.info(f"Track {key}: no longer the armed person (appearance {sim:.2f}): armed status ended")
                 del self.armed[key]
-        return {k: v for k, v in self.armed.items() if k in alive}
+        return {k: v for k, v in self.armed.items() if k in tracks}
 
     def process(self, ctx: FrameContext) -> FrameContext:
         now = ctx.timestamp
@@ -162,7 +222,9 @@ class OutputStage(PipelineStage):
                 subjects.append((tid, box, f"assoc:{camera_id}:{tid}", label, "ASSOCIATE_CRIMINAL", None))
             others = [o for o in others if o[0] not in promoted]
         try:
-            ctx.tracked = self.cross_camera.step(camera_id, location, now, ctx.frame, subjects, others)
+            # Learn an armed person's look only while the weapon is seen (ID switches, see step()).
+            learn = {s[2] for s in subjects if s[4] != "WEAPON_DETECTED" or s[0] in ctx.confirmed_weapons}
+            ctx.tracked = self.cross_camera.step(camera_id, location, now, ctx.frame, subjects, others, learn=learn)
         except Exception as e:
             logger.warning(f"Cross-camera tracking failed: {e}")
         flags = {}
