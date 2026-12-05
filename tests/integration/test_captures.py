@@ -125,3 +125,84 @@ def test_suspicious_people_only_go_in_the_basket_when_chosen():
     client.put("/api/v1/captures/scope", json={"scope": "red"}, headers=auth)
     assert not any(c["alert_id"] == alert_id for c in client.get("/api/v1/captures/", headers=auth).json())
     assert client.put("/api/v1/captures/scope", json={"scope": "everyone"}, headers=auth).status_code == 400
+
+
+# ——— criminal stills → case evidence → person folders ———
+
+def _jpeg_n(n):
+    ok, buf = cv2.imencode(".jpg", np.full((400, 160, 3), 40 + n, np.uint8))
+    return buf.tobytes()
+
+
+def _alert_with_incident(camera_id, alert_type="WEAPON_DETECTED", person_name=None):
+    from backend.models.incident import Incident
+    init_db()
+    db = SessionLocal()
+    alert = Alert(alert_type=alert_type, severity="critical", camera_id=camera_id, track_id=7, person_name=person_name)
+    db.add(alert)
+    db.commit()
+    inc = Incident(ticket_id=f"T-{camera_id}"[:20], title="Armed person", alert_id=alert.id, camera_id=camera_id)
+    db.add(inc)
+    db.commit()
+    ids = alert.id, inc.id
+    db.close()
+    return ids
+
+
+def test_criminal_capture_is_filed_as_incident_evidence(monkeypatch):
+    from backend.models.case_evidence import EvidenceItem
+    from backend.models.incident import IncidentEvent
+    from backend.services import criminal_evidence
+    grouped = []
+    monkeypatch.setattr(criminal_evidence, "group", lambda item_id, t: grouped.append((item_id, t)))
+    alert_id, inc_id = _alert_with_incident("ev_cam_1")
+    for n in range(criminal_evidence.PER_ALERT + 1):          # one more than are filed
+        r = client.post("/api/v1/captures/ingest", headers=KEY,
+                        data={"camera_id": "ev_cam_1", "alert_type": "WEAPON_DETECTED", "track_id": "7"},
+                        files={"file": ("c.jpg", _jpeg_n(n), "image/jpeg")})
+        assert r.json()["status"] == "stored", r.text
+    db = SessionLocal()
+    items = db.query(EvidenceItem).filter(EvidenceItem.incident_id == inc_id).all()
+    assert len(items) == criminal_evidence.PER_ALERT
+    assert all(i.source == "system" and i.kind == "snapshot" and i.camera_id == "ev_cam_1" for i in items)
+    assert [t for _, t in grouped] == ["WEAPON_DETECTED"] * criminal_evidence.PER_ALERT
+    assert db.query(IncidentEvent).filter(IncidentEvent.incident_id == inc_id,
+                                          IncidentEvent.event_type == "EVIDENCE").count() == criminal_evidence.PER_ALERT
+    db.close()
+
+
+def test_capture_without_incident_or_of_suspicious_type_is_not_filed(monkeypatch):
+    from backend.models.case_evidence import EvidenceItem
+    from backend.services import criminal_evidence
+    monkeypatch.setattr(criminal_evidence, "group", lambda *a: None)
+    init_db()
+    db = SessionLocal()
+    before = db.query(EvidenceItem).count()
+    db.add(Alert(alert_type="WEAPON_DETECTED", severity="critical", camera_id="ev_cam_2", track_id=7))
+    db.commit()
+    db.close()
+    assert _ingest("ev_cam_2").json()["status"] == "stored"       # basket keeps it; no incident: not filed
+    db = SessionLocal()
+    assert db.query(EvidenceItem).count() == before
+    db.close()
+
+
+def test_folder_opened_by_an_armed_capture_is_named_for_it():
+    from backend.models.case_evidence import EvidenceFace, EvidenceItem, PersonGroup
+    from backend.services.criminal_evidence import label_folders
+    init_db()
+    db = SessionLocal()
+    _, inc_id = _alert_with_incident("ev_cam_3")
+    item = EvidenceItem(ref="EV-LBL00001", incident_id=inc_id, kind="snapshot", content_type="image/jpeg", size=1,
+                        sha256="0" * 64, storage_path="x", source="system")
+    new, named = PersonGroup(code="UNKNOWN-LBL001", status="unknown"), PersonGroup(code="UNKNOWN-LBL002", status="named", name="Rahim")
+    db.add_all([item, new, named])
+    db.flush()
+    face = dict(crop=b"x", embedding=b"x", embedding_model="t")
+    db.add_all([EvidenceFace(item_id=item.id, group_id=new.id, **face), EvidenceFace(item_id=item.id, group_id=named.id, **face)])
+    db.flush()
+    label_folders(db, item.id, "WEAPON_DETECTED")
+    assert (new.name, new.status) == ("Armed criminal", "armed")
+    assert (named.name, named.status) == ("Rahim", "named")            # existing folders keep their name
+    db.rollback()
+    db.close()

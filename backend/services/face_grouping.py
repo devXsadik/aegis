@@ -168,8 +168,9 @@ def process_item(db: Session, item: EvidenceItem, data: Optional[bytes] = None) 
     return stored
 
 
-def schedule(item_id: int) -> None:
-    """Background processing after upload (synchronous when FACE_GROUPING_SYNC=true, e.g. tests)."""
+def schedule(item_id: int, after=None) -> None:
+    """Background processing after upload (synchronous when FACE_GROUPING_SYNC=true, e.g. tests).
+    `after(db)` runs in the same transaction once the faces are grouped (e.g. naming new folders)."""
     def run():
         from backend.db.database import SessionLocal
         with _lock:
@@ -178,6 +179,8 @@ def schedule(item_id: int) -> None:
                 item = db.get(EvidenceItem, item_id)
                 if item and item.faces_status == "pending":
                     process_item(db, item)
+                    if after is not None:
+                        after(db)
                 db.commit()
             except Exception as e:  # noqa: BLE001
                 logger.exception("face grouping failed for evidence %s: %s", item_id, e)

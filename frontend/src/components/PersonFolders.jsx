@@ -8,7 +8,8 @@ import { editPersonGroup, fetchPersonGroup, fetchPersonGroups, mergePersonGroups
 import { useToast } from './Toast'
 
 const STATUS = { unknown: ['muted', 'Unknown'], named: ['info', 'Named'], known: ['ok', 'Known person'],
-  criminal_possible: ['warn', 'Possible criminal match'], criminal: ['danger', 'Criminal (confirmed)'] }
+  criminal_possible: ['warn', 'Possible criminal match'], criminal: ['danger', 'Criminal (confirmed)'],
+  armed: ['danger', 'Armed criminal (weapon seen)'], associate: ['warn', 'Criminal associate'] }
 
 function FolderDetail({ id, folders, onClose, onChanged }) {
   const { push: toast } = useToast()

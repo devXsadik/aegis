@@ -91,6 +91,21 @@ def _find_alert(db: Session, alert_type: str, camera_id: str, track_id: Optional
     return alert or q.first()
 
 
+def _file_as_evidence(db: Session, alert: Alert, image: bytes, taken: int) -> None:
+    """Criminal / armed / followed subjects: the first stills also become incident evidence and go
+    to a per-person folder (Evidence → People). After the capture is committed; never fails it."""
+    from backend.services.criminal_evidence import file_capture, group
+    try:
+        filed = file_capture(db, alert, image, taken)
+        db.commit()
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        logger.warning(f"Filing capture of alert {alert.id} as evidence failed: {e}")
+        return
+    if filed is not None:
+        group(filed, alert.alert_type)
+
+
 def _store(image: bytes, fields: dict) -> dict:
     """Blocking part of ingest (DB + image analysis); runs in the thread pool."""
     import cv2
@@ -145,6 +160,7 @@ def _store(image: bytes, fields: dict) -> dict:
             ).delete(synchronize_session=False)
         db.commit()
         db.refresh(capture)
+        _file_as_evidence(db, alert, image, taken)
         return {"status": "stored", "capture": _serialize(capture, seq=taken + 1)}
     except HTTPException:
         raise
