@@ -33,6 +33,7 @@ export function useLiveStatus({ authed, role, cameras, reloadTick }) {
           flags: data.flags ?? s.cameras?.[id]?.flags ?? [],
           infer_ms: data.infer_ms,
           ai_age_s: data.ai_age_s,
+          stage_errors: data.stage_errors || {},
           last_seen: data.timestamp,
           sla: 'ok',
         },

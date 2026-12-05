@@ -318,6 +318,7 @@ def run_camera_loop(
                     flags=flags,
                     infer_ms=round(worker.last_infer_seconds * 1000),
                     ai_age_s=round(worker.result_age(), 1),
+                    stage_errors={s.name: s._errors for s in pipeline.stages if s._errors} or None,
                 )
                 last_heartbeat = now
 

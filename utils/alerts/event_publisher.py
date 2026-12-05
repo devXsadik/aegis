@@ -304,6 +304,7 @@ def publish_heartbeat(
     flags: Optional[list] = None,
     infer_ms: Optional[int] = None,
     ai_age_s: Optional[float] = None,
+    stage_errors: Optional[dict] = None,
 ) -> None:
     if not EVENTS_ENABLED:
         return
@@ -313,6 +314,7 @@ def publish_heartbeat(
             "flags": flags or [],
             "infer_ms": infer_ms,           # last AI pass on this camera
             "ai_age_s": ai_age_s,           # since the last finished AI pass: grows while it is stuck
+            "stage_errors": stage_errors,   # {stage: failures since start}; a failing stage skips, the frame goes on
             "camera_id": camera_id,
             "camera_location": camera_location,
             "fps": fps,

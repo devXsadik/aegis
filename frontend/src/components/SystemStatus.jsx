@@ -94,6 +94,11 @@ export function SystemStatus({ connected, status, camList, open, setOpen }) {
                               {' · '}{beat.ai_age_s > AI_STUCK_S ? `AI stuck ${Math.round(beat.ai_age_s)} s` : `AI ${beat.infer_ms} ms`}
                             </span>
                           )}
+                          {Object.keys(beat?.stage_errors || {}).length > 0 && (
+                            <span className="tone-warn" title="These pipeline steps failed on some frames and were skipped; the rest kept running. Details are in logs/surveillance.log.">
+                              {' · '}{Object.entries(beat.stage_errors).map(([s, n]) => `${s} failed ×${n}`).join(', ')}
+                            </span>
+                          )}
                           {beat?.last_seen && <span> · {timeAgo(beat.last_seen)}</span>}
                         </dd>
                       </div>

@@ -35,7 +35,7 @@
   padding: 12px 10px 10px;
   background: var(--canvas);
   border-right: 1px solid var(--border);
-  overflow-y: auto; overflow-x: hidden;
+  overflow: hidden;                /* the page list scrolls; logo and Collapse stay put */
   transition: width 0.3s var(--ease);
 }
 .sidenav.collapsed { width: 64px; }
@@ -46,7 +46,14 @@
 }
 .sidenav-brand .brand-logo { width: 32px; height: 32px; }
 .sidenav-brand small { display: block; font-family: var(--font); font-weight: 500; font-size: 0.7rem; color: var(--text-3); }
-.sidenav-groups { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.sidenav-groups { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+.sidenav-brand, .sidenav-collapse { flex-shrink: 0; }
+@media (max-height: 820px) {      /* laptop screens: every page fits without scrolling */
+  .nav-item { height: 34px; }
+  .nav-group-label { height: 24px; margin-top: 2px; }
+  .sidenav.collapsed .nav-group-label { margin: 5px 10px; }
+}
 .nav-group { display: flex; flex-direction: column; gap: 1px; }
 .nav-group-label {
   display: flex; align-items: center; justify-content: space-between;

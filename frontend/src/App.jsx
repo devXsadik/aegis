@@ -300,7 +300,7 @@ function App() {
           <AccountMenu
             me={me} open={showAccount} setOpen={setShowAccount}
             items={[
-              { label: 'My account', icon: Icons.users, run: () => setShowProfile(true) },
+              { label: 'My account', icon: Icons.account, run: () => setShowProfile(true) },
               ...['users', 'settings'].filter((id) => canViewPage(me?.role, id)).map((id) => {
                 const p = ALL_PAGES.find((x) => x.id === id)
                 return { label: p.label, icon: p.icon, run: () => setPage(id) }
@@ -382,7 +382,7 @@ function App() {
             { id: 'act-theme', label: `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`, icon: theme === 'dark' ? Icons.sun : Icons.moon, hint: 'Action', run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
             { id: 'act-copilot', label: 'Quick answers', icon: Icons.bot, hint: 'Action', run: () => setShowCopilot(true) },
             { id: 'act-notifs', label: 'Open notifications', icon: Icons.bell, hint: 'Action', run: () => setShowNotifs(true) },
-            { id: 'act-profile', label: 'Change my password', icon: Icons.users, hint: 'Action', run: () => setShowProfile(true) },
+            { id: 'act-profile', label: 'Change my password', icon: Icons.account, hint: 'Action', run: () => setShowProfile(true) },
             { id: 'act-logout', label: 'Sign out', icon: Icons.logout, hint: 'Action', run: doSignOut },
           ]}
           onNavigate={setPage}

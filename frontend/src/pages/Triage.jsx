@@ -3,7 +3,7 @@ import { FaceMatchCard, VehicleMatchCard } from '../components/MatchCard'
 import { Card, Icons, Tag, Empty, Seg, timeAgo, SEVERITY_TONE } from '../components/ui'
 import {
   fetchAlertsFiltered, fetchAlertContext, acknowledgeAlert, dispatchPolice,
-  createIncidentFromAlert, evidenceImageUrl, openVmsPlayback,
+  createIncidentFromAlert, evidenceImageUrl, captureImageUrl, openVmsPlayback,
 } from '../services/api'
 import { useToast } from '../components/Toast'
 import { can } from '../lib/permissions'
@@ -103,7 +103,10 @@ function DetailPane({ item, detail, mode, setMode, busy, canAct, onConfirm, onRe
   const [note, setNote] = useState('')
 
   const data = detail?.id === item.id ? detail.data : null
-  const evidence = media ? data?.evidence?.filter((e) => e.has_image) || [] : []
+  // Saved frames first; else the capture basket's zoomed stills of the subject.
+  const frames = data?.evidence?.filter((e) => e.has_image).map((e) => ({ ...e, src: evidenceImageUrl(e.id, 'frame'), thumb: evidenceImageUrl(e.id, 'roi') })) || []
+  const stills = (data?.captures || []).map((c) => ({ ...c, id: `c${c.id}`, src: captureImageUrl(c.id), thumb: captureImageUrl(c.id, 120) }))
+  const evidence = media ? (frames.length ? frames : stills) : []
   const shown = evidence[Math.min(evIdx, Math.max(evidence.length - 1, 0))]
   const resolved = item.acknowledged || item.dismissed
   const notifies = data?.holds_external_notification
@@ -135,7 +138,7 @@ function DetailPane({ item, detail, mode, setMode, busy, canAct, onConfirm, onRe
         <div className="tq-evidence">
           {shown ? (
             <img
-              src={evidenceImageUrl(shown.id, 'frame')}
+              src={shown.src}
               alt={`Snapshot for ${eventLabel(item.type)} on ${item.camera || 'camera'}`}
             />
           ) : (
@@ -148,7 +151,7 @@ function DetailPane({ item, detail, mode, setMode, busy, canAct, onConfirm, onRe
                   key={e.id} type="button" className={i === evIdx ? 'on' : ''}
                   onClick={() => setEvIdx(i)} aria-label={`Snapshot ${i + 1}`}
                 >
-                  <img src={evidenceImageUrl(e.id, 'roi')} alt="" />
+                  <img src={e.thumb} alt="" />
                 </button>
               ))}
             </div>

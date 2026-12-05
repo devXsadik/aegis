@@ -114,23 +114,50 @@ export const Icons = {
   fire: () => (
     <svg viewBox="0 0 24 24" {...stroke}><path d="M12 22c4 0 7-2.8 7-7 0-3-1.8-5-3.5-7C14 6 13 4 13 2c-3 2-5 5-5 8-1-.8-1.6-2-2-3.2C4.7 8.6 5 11 5 13c0 4.7 3 9 7 9z"/></svg>
   ),
+  /* Command map: crosshair on a target being followed. */
+  target: () => (
+    <svg viewBox="0 0 24 24" {...stroke}><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+  ),
+  /* Responders: an officer's radio. */
+  radio: () => (
+    <svg viewBox="0 0 24 24" {...stroke}><rect x="6" y="8" width="12" height="13" rx="2"/><path d="M9 8l6-5"/><path d="M9 12h6M9 15h6"/><circle cx="12" cy="18" r=".6"/></svg>
+  ),
+  /* Users (sign-in accounts): a person with a key, distinct from People (faces). */
+  account: () => (
+    <svg viewBox="0 0 24 24" {...stroke}><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.9-3.2 3.2-5 6-5 1.3 0 2.5.4 3.4 1"/><circle cx="17" cy="15" r="2.2"/><path d="M18.6 16.6L22 20M20.5 18.5l-1 1"/></svg>
+  ),
+  /* People: a face being recognised (corner brackets around a head). */
+  face: () => (
+    <svg viewBox="0 0 24 24" {...stroke}><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="10" r="3"/><path d="M7.5 18c1-2.2 2.6-3.3 4.5-3.3s3.5 1.1 4.5 3.3"/></svg>
+  ),
+  /* Vehicle search: a number plate. */
+  plate: () => (
+    <svg viewBox="0 0 24 24" {...stroke}><rect x="2.5" y="7" width="19" height="10" rx="2"/><path d="M6 12h2M10 12h2M14 12h4"/><circle cx="5" cy="9.3" r=".5"/><circle cx="19" cy="9.3" r=".5"/></svg>
+  ),
 }
 
 export function Tag({ tone = 'muted', children }) {
   return <span className={`tag tag-${tone}`}>{children}</span>
 }
 
-export function Stat({ label, value, delta, accent = 'primary', icon: Icon }) {
-  return (
-    <div className={`stat accent-${accent}`}>
+export function Stat({ label, value, delta, accent = 'primary', icon: Icon, onClick, actionLabel }) {
+  const body = (
+    <>
       <div className="stat-top">
         <span className="label">{label}</span>
       </div>
       <span className="value">{value}</span>
       {delta && <span className="delta">{delta}</span>}
       {Icon && <span className="stat-icon"><Icon /></span>}
-    </div>
+    </>
   )
+  // A number you can act on opens the page where you act on it.
+  return onClick ? (
+    <button type="button" className={`stat stat-link accent-${accent}`} onClick={onClick}
+      aria-label={actionLabel ? `${label}: ${value}. ${actionLabel}` : undefined} title={actionLabel}>
+      {body}
+    </button>
+  ) : <div className={`stat accent-${accent}`}>{body}</div>
 }
 
 export function Card({ title, sub, actions, children, className = '', flush = false, style }) {

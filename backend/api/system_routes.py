@@ -62,6 +62,7 @@ class HeartbeatPayload(BaseModel):
     flags: Optional[list] = None        # red alerts in view now: [{type, label, origin}]
     infer_ms: Optional[int] = None      # last AI pass on this camera
     ai_age_s: Optional[float] = None    # seconds since the last finished AI pass
+    stage_errors: Optional[dict] = None  # {stage name: failures since the pipeline started}
 
 
 @router.get("/backups")
@@ -140,6 +141,7 @@ async def pipeline_heartbeat(
         "flags": (body.flags or [])[:8],
         "infer_ms": body.infer_ms,
         "ai_age_s": body.ai_age_s,
+        "stage_errors": {str(k)[:40]: int(v) for k, v in list((body.stage_errors or {}).items())[:12]},
         "last_seen": now,
     }
     from backend.services import cluster
@@ -158,6 +160,7 @@ async def pipeline_heartbeat(
     payload["flags"] = _pipeline_status["cameras"][body.camera_id]["flags"]   # dashboard updates the tile without polling
     payload["infer_ms"] = body.infer_ms
     payload["ai_age_s"] = body.ai_age_s
+    payload["stage_errors"] = _pipeline_status["cameras"][body.camera_id]["stage_errors"]
     if body.analytics:
         update_live_analytics(body.camera_id, body.analytics)
     await _persist_beat(body.camera_id)

@@ -117,7 +117,7 @@ export function EvidenceGallery({ me, incidentId: fixedIncident, groupId, reload
       )}
       {error && <ErrorState compact message={error} onRetry={() => setTick((n) => n + 1)} />}
       {!error && !data && <SkeletonList rows={3} />}
-      {data && data.items.length === 0 && <EmptyState compact icon={Icons.evidence} title="No evidence yet">Upload photos, video, audio or documents to an incident from the Upload tab, or from an incident's Evidence section.</EmptyState>}
+      {data && data.items.length === 0 && <EmptyState compact icon={Icons.evidence} title="No evidence yet">Stills of watchlist criminals, armed people and followed subjects are filed here on their incident automatically, and their faces go to People in evidence. You can also upload photos, video, audio or documents from the Upload tab or an incident's Evidence section.</EmptyState>}
       {data && data.items.length > 0 && (
         <ul className="ev-grid" aria-label="Evidence">
           {data.items.map((i) => {

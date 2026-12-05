@@ -162,3 +162,29 @@ class TestSurveillancePipeline:
         ctx = pipeline.run(_make_frame(), camera_id="cam_01", camera_location="Gate_1")
         assert ctx.camera_id == "cam_01"
         assert ctx.camera_location == "Gate_1"
+
+
+def test_a_failing_stage_does_not_lose_the_frame_for_later_stages():
+    import numpy as np
+    from core.pipeline.base import PipelineStage, SurveillancePipeline
+
+    class Boom(PipelineStage):
+        def process(self, ctx):
+            raise TypeError("'>=' not supported between instances of 'str' and 'int'")
+
+    class Mark(PipelineStage):
+        def process(self, ctx):
+            ctx.metadata["reached"] = True
+            return ctx
+
+    p = SurveillancePipeline()
+    boom, mark = Boom("boom"), Mark("mark")
+    p.add_stage(boom)
+    p.add_stage(mark)
+    for _ in range(3):
+        ctx = p.run(np.zeros((4, 4, 3), np.uint8))
+    assert ctx.metadata["reached"] is True
+    stats = {s["name"]: s for s in p.get_stats()["stages"]}
+    assert stats["boom"]["errors"] == 3 and "TypeError" in stats["boom"]["last_error"]
+    assert stats["mark"]["errors"] == 0 and stats["mark"]["calls"] == 3
+    assert "recent_ms" in stats["mark"] and "max_ms" in stats["mark"]

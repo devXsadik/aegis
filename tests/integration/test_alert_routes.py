@@ -180,3 +180,16 @@ def test_manual_dispatch_acknowledges_confirms_and_audits(clean):
     db.close()
     assert _audits(a.id, "MANUAL_DISPATCH") - before == 1
     assert client.post(f"{API}/999999/dispatch", headers=_auth()).status_code == 404
+
+
+def test_context_lists_capture_basket_stills_of_the_alert():
+    from backend.models.capture import AlertCapture
+    hdr = _auth()
+    a = _alert(alert_type="PERSON_TRACKED")
+    db = SessionLocal()
+    db.add_all([AlertCapture(alert_id=a.id, alert_type="PERSON_TRACKED", camera_id=CAM, image_data=b"j",
+                             content_sha256="0" * 64, width=10, height=10) for _ in range(2)])
+    db.commit()
+    db.close()
+    ctx = client.get(f"{API}/{a.id}/context", headers=hdr).json()
+    assert len(ctx["captures"]) == 2 and all(c["id"] for c in ctx["captures"])

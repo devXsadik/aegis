@@ -133,9 +133,13 @@ export function Overview({ ctx }) {
           label="Cameras live" value={`${liveCount} of ${cameras.length}`}
           delta={paused ? `${paused} paused` : 'All switched on'}
           accent={liveCount ? 'ok' : 'warn'} icon={Icons.camera}
+          onClick={() => ctx.setPage('cameras')} actionLabel="Open Cameras"
         />
-        <Stat label="Detection" value={detecting ? 'On' : 'Off'} delta={detecting ? `${liveCams.length} camera${liveCams.length === 1 ? '' : 's'} reporting` : 'Start a camera on Live cameras'} accent={detecting ? 'ok' : 'warn'} icon={Icons.ai} />
-        <Stat label="Open critical alerts" value={openCritical.length} delta={`Not yet acknowledged · of the latest ${events.length} alerts`} accent={openCritical.length ? 'danger' : 'ok'} icon={Icons.alert} />
+        <Stat label="Detection" value={detecting ? 'On' : 'Off'} delta={detecting ? `${liveCams.length} camera${liveCams.length === 1 ? '' : 's'} reporting` : 'Start a camera on Live cameras'} accent={detecting ? 'ok' : 'warn'} icon={Icons.ai} onClick={() => ctx.setPage('live')} actionLabel="Open Live cameras" />
+        <Stat label="Critical, not acknowledged" value={openCritical.length}
+          delta={ctx.reviewPending > 0 ? `${ctx.reviewPending} waiting for review · among the newest ${events.length}` : `Among the newest ${events.length} alerts`}
+          accent={openCritical.length ? 'danger' : 'ok'} icon={Icons.alert}
+          onClick={() => ctx.setPage('alerts')} actionLabel="Open Alerts" />
         <Stat label="Threat level" value={threatLevel[0].toUpperCase() + threatLevel.slice(1)} delta="From unreviewed alerts in the last 15 min" accent={threatAccent} icon={Icons.shield} />
       </div>
 

@@ -16,6 +16,7 @@ from typing import Optional
 import numpy as np
 
 logger = logging.getLogger("HumanAnalysis")
+STAGE_ERROR_LOG_SECONDS = 30.0      # a failing stage logs its trace at most this often
 
 
 @dataclass
@@ -93,6 +94,11 @@ class PipelineStage(ABC):
         self.enabled = enabled
         self._total_time_ms: float = 0.0
         self._call_count: int = 0
+        self._recent_ms: float = 0.0          # moving average: the all-time mean hides a slowdown now
+        self._max_ms: float = 0.0
+        self._errors: int = 0
+        self._last_error: Optional[str] = None
+        self._last_logged: float = 0.0
 
     @abstractmethod
     def process(self, ctx: FrameContext) -> FrameContext:
@@ -103,10 +109,23 @@ class PipelineStage(ABC):
         if not self.enabled:
             return ctx
         start = time.perf_counter()
-        result = self.process(ctx)
+        try:
+            result = self.process(ctx)
+        except Exception as e:  # noqa: BLE001
+            # One stage failing must not lose the frame for the others: a TypeError in the weapon
+            # alert once dropped every later stage (and every weapon alert) without a trace.
+            result = ctx
+            self._errors += 1
+            self._last_error = f"{type(e).__name__}: {e}"
+            now = time.monotonic()
+            if now - self._last_logged > STAGE_ERROR_LOG_SECONDS:   # full trace, but not every frame
+                self._last_logged = now
+                logger.exception(f"Pipeline stage '{self.name}' failed ({self._errors} so far): {e}")
         elapsed_ms = (time.perf_counter() - start) * 1000
         self._total_time_ms += elapsed_ms
         self._call_count += 1
+        self._recent_ms = elapsed_ms if self._call_count == 1 else self._recent_ms * 0.9 + elapsed_ms * 0.1
+        self._max_ms = max(self._max_ms, elapsed_ms)
         return result
 
     @property
@@ -119,7 +138,11 @@ class PipelineStage(ABC):
             "enabled": self.enabled,
             "calls": self._call_count,
             "avg_ms": round(self.avg_time_ms, 2),
+            "recent_ms": round(self._recent_ms, 2),
+            "max_ms": round(self._max_ms, 2),
             "total_ms": round(self._total_time_ms, 2),
+            "errors": self._errors,
+            "last_error": self._last_error,
         }
 
 

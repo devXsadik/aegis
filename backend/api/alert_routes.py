@@ -209,6 +209,11 @@ def alert_context(alert_id: int, db: Session = Depends(get_db),
         key=lambda e: abs((e.timestamp - alert.timestamp).total_seconds()),
     )[:3]
 
+    # Zoomed basket stills of this alert's subject: what the panel shows when no frame was saved.
+    from backend.models.capture import AlertCapture
+    captures = (db.query(AlertCapture.id, AlertCapture.timestamp).filter(AlertCapture.alert_id == alert_id)
+                .order_by(AlertCapture.id).limit(6).all())
+
     own = db.query(Event).filter(Event.alert_id == alert_id).first()
     related = []
     if alert.camera_id:
@@ -225,6 +230,7 @@ def alert_context(alert_id: int, db: Session = Depends(get_db),
              "timestamp": e.timestamp.isoformat() if e.timestamp else None}
             for e in evidence
         ],
+        "captures": [{"id": c.id, "timestamp": c.timestamp.isoformat() if c.timestamp else None} for c in captures],
         "confidence": own.confidence if own else None,
         "zone": own.zone if own else None,
         "related_events": [

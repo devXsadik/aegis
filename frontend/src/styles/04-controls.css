@@ -188,3 +188,9 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--primary); }
 .alert-card .a-title { font-weight: 600; font-size: 0.96rem; }
 .alert-card .a-meta { font-size: 0.8rem; color: var(--text-3); display: flex; gap: 10px; flex-wrap: wrap; }
 .alert-card .a-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+
+/* A stat you can click: same card, plus hover and keyboard focus. */
+button.stat-link { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  transition: border-color 0.15s var(--ease), transform 0.15s var(--ease); }
+button.stat-link:hover { border-color: var(--border-strong, var(--text-3)); transform: translateY(-1px); }
+button.stat-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

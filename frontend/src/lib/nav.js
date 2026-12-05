@@ -11,14 +11,14 @@ export const NAV = [
       { id: 'overview', label: 'Home', desc: 'What needs you right now, and how the system is doing.', icon: Icons.overview },
       { id: 'live', label: 'Live cameras', desc: 'Watch every camera as it happens.', icon: Icons.live },
       { id: 'map', label: 'Map', desc: 'Where your cameras are and where alerts came from.', icon: Icons.map },
-      { id: 'command', label: 'Command map', desc: 'Targets on the move, lookouts, camera status and officers.', icon: Icons.dispatch },
+      { id: 'command', label: 'Command map', desc: 'Targets on the move, lookouts, camera status and officers.', icon: Icons.target },
     ],
   },
   {
     group: 'Respond',
     pages: [
       { id: 'alerts', label: 'Alerts', desc: 'Go through alerts one at a time and decide what happens next.', icon: Icons.alert },
-      { id: 'respond', label: 'Responders', desc: 'Alerts to go to: directions, and on my way / on scene / resolved.', icon: Icons.dispatch },
+      { id: 'respond', label: 'Responders', desc: 'Alerts to go to: directions, and on my way / on scene / resolved.', icon: Icons.radio },
       { id: 'incidents', label: 'Incidents', desc: 'Cases opened from alerts, and where each one stands.', icon: Icons.incident },
       { id: 'evidence', label: 'Evidence', desc: 'Snapshots and clips saved from detections.', icon: Icons.evidence },
       { id: 'shift', label: 'Shifts', desc: 'Shift notes and handover, and the officers\' duty roster.', icon: Icons.clock },
@@ -27,9 +27,9 @@ export const NAV = [
   {
     group: 'Investigate',
     pages: [
-      { id: 'faces', label: 'People', desc: 'Who the system can recognise, and where watchlist people were seen.', icon: Icons.users },
+      { id: 'faces', label: 'People', desc: 'Who the system can recognise, and where watchlist people were seen.', icon: Icons.face },
       { id: 'vehicles', label: 'Vehicles', desc: 'Number plates read by the cameras.', icon: Icons.vehicle },
-      { id: 'search', label: 'Vehicle search', desc: 'Find a vehicle by plate, type, colour or photo; start a lookout.', icon: Icons.search },
+      { id: 'search', label: 'Vehicle search', desc: 'Find a vehicle by plate, type, colour or photo; start a lookout.', icon: Icons.plate },
       { id: 'analytics', label: 'Analytics', desc: 'Trends over time, and everything the cameras detected.', icon: Icons.chart },
       { id: 'reports', label: 'Reports', desc: 'Summaries to export, response times, when and where incidents happen, camera uptime.', icon: Icons.report },
     ],
@@ -40,7 +40,7 @@ export const NAV = [
       { id: 'cameras', label: 'Cameras', desc: 'Add cameras and check that each one is streaming.', icon: Icons.camera },
       { id: 'models', label: 'Models & data', desc: 'Training datasets, the model registry and the review queue.', icon: Icons.ai },
       { id: 'zones', label: 'Zones', desc: 'Draw the areas and lines each camera should watch.', icon: Icons.zone },
-      { id: 'users', label: 'Users', desc: 'Who can sign in and what they are allowed to do.', icon: Icons.users },
+      { id: 'users', label: 'Users', desc: 'Who can sign in and what they are allowed to do.', icon: Icons.account },
       { id: 'settings', label: 'Settings', desc: 'Detection, notification and system options.', icon: Icons.settings },
     ],
   },
