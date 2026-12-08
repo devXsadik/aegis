@@ -1,4 +1,4 @@
-.PHONY: tour tour-reset police webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy train-weapon weapon-compare
+.PHONY: tour tour-reset police webcam-bridge webcam-bridge-bg webcam-bridge-stop setup demo test backend pipeline frontend ingest run all stop docker-build docker-up docker-down docker-logs docker-admin db-up db-down db-copy train-weapon weapon-compare weapon-experiments weapon-table
 
 setup:
 	./scripts/setup.sh
@@ -100,3 +100,11 @@ train-weapon:
 
 weapon-compare:
 	.venv/bin/python -m training.evaluate_weapons models/weapon_yolo.pt models/weapon_yolo_v2.pt --data datasets/weapons_v2 --json logs/weapon_compare.json
+
+# Weapon detector experiments B1-B2, E1-E8 (docs/WEAPON_DETECTOR.md). Hours on a GPU: run on Kaggle / Colab.
+weapon-experiments:
+	.venv/bin/python -m training.experiments build
+	.venv/bin/python -m training.experiments run all 2>&1 | tee logs/weapon_experiments.out
+
+weapon-table:
+	.venv/bin/python -m training.experiments table

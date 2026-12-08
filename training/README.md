@@ -30,6 +30,9 @@ python -m training.train_detector --data det_v4_yolo.zip
 
 ### Weapons at CCTV distance
 
+The full experiment procedure (staged sessions, labelling, P2 model, baselines B1-B2, ablation
+E1-E8, false alarms per hour) is in [`docs/WEAPON_DETECTOR.md`](../docs/WEAPON_DETECTOR.md).
+
 The labelled weapon photos are close-ups (weapon ~110 px); on a camera the same weapon is 15-40 px.
 A model trained only on the photos finds ~1 % of weapons at that size. Three parts fix it:
 

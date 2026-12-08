@@ -24,7 +24,8 @@ async function newIncident(page, title) {
 
 test('operator assigns an in-area officer and marks a false alarm with a note', async ({ page }) => {
   await signIn(page)
-  const drawer = await newIncident(page, 'E2E bag at Lab gate')
+  // Not "… at Lab gate": the shown title drops " at <camera location>" (lib/incidentTitle.js), the location has its own column
+  const drawer = await newIncident(page, 'E2E unattended bag')
 
   await drawer.getByRole('button', { name: 'Assign officers' }).click()
   const picker = page.getByRole('dialog', { name: /Assign officers/ })

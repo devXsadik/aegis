@@ -19,6 +19,11 @@ Sources (each optional, missing ones are skipped):
   synthetic   datasets/weapons_cctv        with --synthetic: composites at CCTV distance (already 3-class;
                                            its real_* copies are skipped, they come from `real`)
 
+Experiments (training/experiments.py) build variants of this set with --sources, e.g. E2 uses
+`--sources real,synthetic`. Synthetic frames never go to the test split: the test score is always on
+real photos and real footage. `--split-file splits.yaml` pins chosen sessions to a split
+(`night_cam2_s07: test`), so the test set can be a different camera / day than training.
+
 Why 3 classes: ~13 photos per BD class cannot teach ramda vs chapati; the alert needs the kind
 (blade / firearm / blunt), not the local name.
 """
@@ -40,8 +45,8 @@ IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
 def kind_of(name: str):
-    from utils.alerts.notification_hub import WEAPON_KIND
-    return KIND_ID.get(WEAPON_KIND.get(str(name).lower(), ""))
+    from training.weapon_classes import kind_of as _kind
+    return _kind(name)
 
 
 def read_names(data_yaml: Path) -> dict:
@@ -63,6 +68,18 @@ def remap(label: Path, mapping: dict) -> list:
 
 def images(folder: Path) -> list:
     return sorted(p for p in folder.iterdir() if p.suffix.lower() in IMG_EXT) if folder.is_dir() else []
+
+
+def load_split_file(path: str) -> dict:
+    """{session: split} from a YAML file; every value must be train / val / test."""
+    if not path:
+        return {}
+    import yaml
+    pins = yaml.safe_load(Path(path).read_text()) or {}
+    bad = {k: v for k, v in pins.items() if v not in SPLITS}
+    if bad:
+        raise SystemExit(f"{path}: split must be one of {SPLITS}, got {bad}")
+    return {str(k): v for k, v in pins.items()}
 
 
 def session_split(name: str, index: int, total: int) -> str:
@@ -106,34 +123,48 @@ def build(args) -> dict:
         shutil.rmtree(out)
     w = Writer(out)
     notes = []
+    sources = {s.strip() for s in (getattr(args, "sources", "") or "real,own,negatives,synthetic").split(",") if s.strip()}
+    unknown = sources - {"real", "own", "negatives", "synthetic"}
+    if unknown:
+        raise SystemExit(f"unknown --sources {sorted(unknown)}")
+    pins = load_split_file(getattr(args, "split_file", ""))
 
     real = Path(args.real)
-    if (real / "data.yaml").is_file():
+    if "real" in sources and (real / "data.yaml").is_file():
         mapping = {i: kind_of(n) for i, n in read_names(real / "data.yaml").items()}
         for s in SPLITS:
             for img in images(real / "images" / s):
                 w.add(img, s, remap(real / "labels" / s / f"{img.stem}.txt", mapping), "real", "real")
-    else:
+    elif "real" in sources:
         notes.append(f"no real photos at {real}")
 
     own = Path(args.own)
-    sessions = sorted(d for d in own.iterdir() if d.is_dir()) if own.is_dir() else []
+    sessions = sorted(d for d in own.iterdir() if d.is_dir()) if own.is_dir() and "own" in sources else []
     ready = [d for d in sessions if not (d / "needs_check.txt").exists() or args.include_unchecked]
     for d in sessions:
         if d not in ready:
             notes.append(f"skipped {d.name}: boxes not checked yet (needs_check.txt)")
     ready.sort(key=lambda d: hashlib.sha1(d.name.encode()).hexdigest())
     identity = {i: i for i in range(len(CLASSES))}
-    for i, d in enumerate(ready):
-        s = session_split(d.name, i, len(ready))
+    unpinned = [d for d in ready if d.name not in pins]
+    split_of = {d.name: pins[d.name] for d in ready if d.name in pins}
+    split_of.update({d.name: session_split(d.name, i, len(unpinned)) for i, d in enumerate(unpinned)})
+    meta = {}
+    for d in ready:
+        s = split_of[d.name]
+        if (d / "session.json").is_file():
+            try:
+                meta[d.name] = {**json.loads((d / "session.json").read_text()), "split": s}
+            except ValueError:
+                meta[d.name] = {"split": s}
         for img in images(d / "images"):
             w.add(img, s, remap(d / "labels" / f"{img.stem}.txt", identity), "own", f"own_{d.name}")
-    if len(ready) < 3:
+    if "own" in sources and len(ready) < 3 and not pins:
         notes.append(f"{len(ready)} checked own-camera session(s): all train, so the test split has no own-camera "
                      "frames; record 3+ sessions (different weapons / people / light) for a real hold-out")
 
     neg = Path(args.negatives)
-    for s in SPLITS:
+    for s in SPLITS if "negatives" in sources else ():
         for img in images(neg / "images" / s):
             lbl = neg / "labels" / s / f"{img.stem}.txt"
             if lbl.is_file() and lbl.read_text().strip():
@@ -142,9 +173,9 @@ def build(args) -> dict:
                 continue
             w.add(img, s, [], "negative", "neg")
 
-    if args.synthetic:
+    if args.synthetic and "synthetic" in sources:
         syn = Path(args.synthetic)
-        for s in SPLITS:
+        for s in ("train", "val"):                      # never test: the score must be on real images
             for img in images(syn / "images" / s):
                 if img.stem.startswith("real_"):
                     continue
@@ -159,7 +190,9 @@ def build(args) -> dict:
     stats = {
         "images": {f"{t}/{s}": n for (t, s), n in sorted(w.count.items())},
         "boxes": {f"{c}/{s}": n for (c, s), n in sorted(w.boxes.items())},
-        "own_sessions": {d.name: session_split(d.name, i, len(ready)) for i, d in enumerate(ready)},
+        "own_sessions": {d.name: split_of[d.name] for d in ready},
+        "session_meta": meta,
+        "sources": sorted(sources),
         "leaks": leaks, "notes": notes,
     }
     (out / "stats.json").write_text(json.dumps(stats, indent=2))
@@ -173,6 +206,9 @@ def main(argv=None) -> dict:
     ap.add_argument("--own", default=str(ROOT / "datasets" / "weapons_own"))
     ap.add_argument("--negatives", default=str(ROOT / "datasets" / "weapons_neg"))
     ap.add_argument("--synthetic", default="", help="e.g. datasets/weapons_cctv (off by default)")
+    ap.add_argument("--sources", default="real,own,negatives,synthetic",
+                    help="comma list of real, own, negatives, synthetic (synthetic also needs --synthetic)")
+    ap.add_argument("--split-file", default="", help="YAML {session: train|val|test} pinning sessions to a split")
     ap.add_argument("--coco-negatives", action="store_true")
     ap.add_argument("--include-unchecked", action="store_true", help="use pre-labelled sessions nobody checked")
     ap.add_argument("--overwrite", action="store_true")

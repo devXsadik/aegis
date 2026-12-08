@@ -1,0 +1,91 @@
+# Weapon detector experiments: baselines B1-B2 and the ablation E1-E8 (report Chapter 4).
+# Run with training/experiments.py; see docs/WEAPON_DETECTOR.md for the full procedure.
+#
+# Every model is scored on the SAME test images: the test split of the E3 dataset (held-out BD photos +
+# whole own-camera sessions + weapon-free images; never synthetic), mapped to blade / firearm / blunt.
+# Each training experiment runs once per seed; the table shows mean ± std.
+
+paths:
+  bd_deshi: datasets/weapons              # BD_Deshi_Weapon_Dataset_v1, 10 classes, its own train/val/test
+  public: datasets/public_gun_knife       # B2: a public gun + knife set in YOLO format (e.g. Roboflow export)
+  synthetic: datasets/weapons_cctv        # training/synth_weapons.py output (train/val are used, test never)
+  own: datasets/weapons_own               # training/weapon_sessions.py sessions
+  negatives: datasets/weapons_neg         # weapon-free images
+  split_file: training/configs/weapon_splits.yaml   # optional: pin sessions to splits (missing file = automatic)
+  bench: datasets/exp/E3                  # its test split is the common benchmark
+  video_clips: data/eval/weapon_video     # E7: negative/*.mp4, positive/*.mp4, positive.csv
+
+seeds: [13, 17, 42]
+conf: 0.4                                 # deployment threshold (config.yaml weapon_conf_threshold)
+
+experiments:
+  B1:
+    title: YOLO-World zero-shot (text prompts, no training)
+    kind: zero_shot
+    weights: yolov8s-worldv2.pt
+    shows: how far a pretrained open-vocabulary model gets without our data
+
+  B2:
+    title: YOLOv8s trained on a public gun/knife dataset
+    kind: train
+    data: "{public}"
+    config: training/configs/weapon.yaml
+    shows: whether foreign weapon data transfers to deshi weapons on CCTV
+
+  E1:
+    title: YOLOv8s, BD_Deshi photos only, 10 classes (the old approach)
+    kind: train
+    data: "{bd_deshi}"
+    config: training/configs/weapon.yaml
+
+  E2:
+    title: + 3 classes + synthetic CCTV composites
+    kind: train
+    build: {sources: "real,synthetic"}
+    config: training/configs/weapon_v2.yaml
+    shows: gain from data engineering
+
+  E3:
+    title: + own staged footage + hard negatives
+    kind: train
+    build: {sources: "real,own,negatives,synthetic"}
+    config: training/configs/weapon_v2.yaml
+    shows: gain from real domain data
+
+  E4:
+    title: + P2 small-object head, imgsz 960
+    kind: train
+    data_from: E3
+    config: training/configs/weapon_v2.yaml
+    set: {arch: yolov8s-p2-weapon.yaml, imgsz: 960, batch: 8}
+    shows: gain from the architecture change
+
+  E5:
+    title: YOLO26s on the E3 data, imgsz 960 (modern baseline with small-target-aware assignment)
+    kind: train
+    data_from: E3
+    config: training/configs/weapon_v2.yaml
+    set: {weights: yolo26s.pt, imgsz: 960, batch: 8}
+    needs: ultralytics >= 8.4 (training/requirements-train.txt)
+
+  E6:
+    title: inference strategy on the E4 model
+    kind: inference
+    model_from: E4
+    modes: [full, tiles, person_crop, both]
+    shows: SAHI-style tiles vs our person-crop ("smart slicing"), accuracy and ms/frame
+
+  E7:
+    title: temporal confirmation (N of W frames) on video
+    kind: video
+    model_from: E4
+    mode: both
+    shows: false alarms per hour vs time to alert
+
+  E8:
+    title: E4 + CBAM attention before the head
+    kind: train
+    data_from: E3
+    config: training/configs/weapon_v2.yaml
+    set: {arch: yolov8s-p2-cbam-weapon.yaml, imgsz: 960, batch: 8}
+    shows: whether attention adds anything over P2 (report it either way)
