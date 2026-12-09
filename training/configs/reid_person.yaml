@@ -1,0 +1,16 @@
+# Person re-ID (R1): pre-train on Market-1501, then fine-tune on our own multi-camera footage
+# saved in the same layout (<pid>_c<cam>s1_<n>.jpg). Baseline = the deployed YouTu model (--baseline).
+#   python -m training.train_reid --data Market-1501-v15.09.15 --format market --config training/configs/reid_person.yaml --baseline
+#   python -m training.train_reid --data datasets/reid_own --format market --config training/configs/reid_person.yaml \
+#       --init runs/reid/<run>/model.pt --epochs 20 --baseline
+backbone: resnet50       # or mobilenet_v3 for CPU deployment
+pretrained: true
+height: 256
+width: 128
+dim: 512
+epochs: 60
+p: 16
+k: 4
+lr: 0.00035
+margin: 0.3
+seed: 13

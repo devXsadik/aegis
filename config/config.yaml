@@ -60,6 +60,13 @@ fight:
   arm_speed: 1.6                   # wrist speed, in body-heights per second, for both people
   window: 6                        # pose passes looked at ...
   min_hits: 4                      # ... and how many of them must show it
+  # method: heuristic (above) | stgcn — ST-GCN fine-tuned on fight clips (training/train_fight.py);
+  # falls back to the heuristic when the model file is missing.
+  method: heuristic
+  model: models/fight_stgcn.onnx
+  min_confidence: 0.7              # stgcn: fight probability one clip needs ...
+  votes_window: 4                  # ... in how many of the last classifications of a person ...
+  votes_needed: 2                  # ... before the person (and the one next to them) is flagged
 
 # Scene events (core/analysis/scene_events.py). Heuristics: measure on your own clips first.
 #   wrong_way        draw a zone of type "one_way" with the allowed direction in Zones; on when such a zone exists
@@ -130,6 +137,7 @@ weapon:
   # 0.54-0.69 (alert ~9 s sooner), but no help on the machete clip and single-frame false hits on
   # no-weapon images went 2 → 5 of 117 (two of them own-room webcam stills). Off until retrained.
   tta: false
+  score_temperature: 1.0           # training/calibration.py fits it (val split); 1 = raw model scores. Re-check thresholds on video after changing
   # Unheld "weapons" that sit still in one spot (a rod on a wall, a coat on a hook) are remembered
   # as scene fixtures and stop alerting; a held one always counts (core/analysis/weapon_confirm.py).
   fixture_still_seconds: 20        # seen in the same spot, not in a hand, this long = fixture
@@ -205,6 +213,11 @@ anpr:
   every_n_frames: 3                # OCR a not-yet-confirmed vehicle every Nth frame
   min_vehicle_px: 80               # narrower vehicles are too far for a readable plate: no OCR
   max_reads_per_frame: 2           # OCR is the slowest step: nearest vehicles first, then the rest next frames
+  # easyocr | platenet. PlateNet (core/analysis/plate_reader.py, trained by training/train_plate_ocr.py)
+  # reads plate-detector crops by the BRTA layout; reads under reader_min_conf go to EasyOCR.
+  recognizer: easyocr
+  reader_model: models/plate_reader.onnx
+  reader_min_conf: 0.5
 # Plates are confirmed when 2 reads agree, or when 3 reads are each within one character of the
 # plate they agree on most (OCR slipping on a different digit each time). A read one character away
 # from a watchlisted plate alerts as "possible" (core/analysis/anpr.py LicensePlateDatabase.match).

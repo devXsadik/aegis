@@ -129,11 +129,15 @@ def join_lines(reads) -> tuple:
 
 
 class LicensePlateRecognizer:
-    def __init__(self, languages: list = None, gpu: bool = False, plate_detector: "PlateDetector" = None):
+    def __init__(self, languages: list = None, gpu: bool = False, plate_detector: "PlateDetector" = None,
+                 plate_reader=None):
         self.languages = languages or ["en"]
         self.gpu = gpu
         self._reader = None
         self.plate_detector = plate_detector
+        # PlateNet (core/analysis/plate_reader.py): layout-aware reader for tight plate crops.
+        # Tried first on detector crops; EasyOCR reads only what it is not sure of.
+        self.plate_reader = plate_reader
 
     @property
     def reader(self):
@@ -157,6 +161,12 @@ class LicensePlateRecognizer:
             if crop.size == 0:
                 continue
             text, conf = "", 0.0
+            if self.plate_reader is not None:
+                read, rconf = self.plate_reader.read(crop)
+                if read and rconf >= self.plate_reader.min_conf:
+                    plates.append({"bbox": (x1, y1, x2, y2), "plate_number": normalize_plate(read),
+                                   "confidence": round(rconf * det_conf, 4), "reader": "platenet"})
+                    continue
             for variant in (prepare_plate, binarize_plate):         # second look only if needed
                 reads = [r for r in self.reader.readtext(variant(crop)) if r[2] >= 0.2]
                 text, conf = join_lines(reads)

@@ -17,7 +17,7 @@ from utils.system import logger
 from utils.live_names import live_criminal_names
 from core.analysis.behavior import configure_behavior
 from core.analysis.association import AssociateMonitor
-from core.analysis.weapon_confirm import StaticObjectFilter, WeaponConfirmer, WeaponScreen
+from core.analysis.weapon_confirm import weapon_guards
 from utils.config import model_path, model_setting, vehicle_mode
 
 
@@ -100,6 +100,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
                     max_hand_crops=int(weapon_opts.get("max_hand_crops", 4)),
                     tiles=int(weapon_opts.get("tiles", 0)),
                     tta=bool(weapon_opts.get("tta", False)),
+                    score_temperature=float(weapon_opts.get("score_temperature", 1.0)),
                 ),
             )
             logger.info(f"Weapon detector: ENABLED ({weapon_detector.mode})")
@@ -166,9 +167,9 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
             action_recognizer = None
 
     from core.analysis.fight import FightDetector
-    fight_detector = FightDetector.from_config(cfg.get("fight")) if pose_analyzer is not None else None
+    fight_detector = FightDetector.from_config(cfg.get("fight"), base_dir) if pose_analyzer is not None else None
     if fight_detector:
-        logger.info("Fight heuristic: ENABLED (unverified; see core/analysis/fight.py)")
+        logger.info(f"Fight detection: ENABLED ({type(fight_detector).__name__}; review required)")
 
     fire_detector = None
     fire_path = model_path(base_dir, model_dir, "fire_detector", "fire_smoke_yolo.pt")
@@ -205,8 +206,20 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
             logger.info(f"ANPR: plate detector {plate_path}")
         else:
             logger.warning("ANPR: no plate detector (models/plate_yolo.pt): OCR runs on whole vehicle crops")
+        plate_reader = None
+        if anpr_cfg.get("recognizer", "easyocr") == "platenet":
+            from core.analysis.plate_reader import MODEL_PATH, PlateNetReader
+            reader_path = os.path.join(base_dir, anpr_cfg["reader_model"]) if anpr_cfg.get("reader_model") else str(MODEL_PATH)
+            if plate_det is None:
+                logger.warning("ANPR: PlateNet needs the plate detector (tight crops): using EasyOCR")
+            elif os.path.exists(reader_path):
+                plate_reader = PlateNetReader(reader_path, float(anpr_cfg.get("reader_min_conf", 0.5)))
+                logger.info(f"ANPR: PlateNet reader {reader_path} (EasyOCR fallback)")
+            else:
+                logger.warning(f"ANPR: no PlateNet model at {reader_path}: using EasyOCR")
         anpr = _shared(
-            ("anpr", tuple(anpr_cfg.get("languages", ["en"])), plate_path if plate_det else None),
+            ("anpr", tuple(anpr_cfg.get("languages", ["en"])), plate_path if plate_det else None,
+             plate_reader.model_path if plate_reader else None),
             lambda: LicensePlateRecognizer(
                 languages=anpr_cfg.get(
                     "languages",
@@ -214,6 +227,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
                 ),
                 gpu=anpr_cfg.get("gpu", model_setting(base_dir, "anpr_ocr", "gpu", False)),
                 plate_detector=plate_det,
+                plate_reader=plate_reader,
             ),
         )
         plate_db = LicensePlateDatabase(loader=watchlist_store.load_watchlisted_plates)
@@ -277,22 +291,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
         evidence_throttle_seconds=cfg.get("evidence_throttle_seconds", 10.0),
         alarm_interval_seconds=cfg.get("alarm_interval_seconds", 5.0),
         alarm_callback=play_alarm,
-        weapon_screen=WeaponScreen(
-            min_side_px=int(weapon_cfg.get("min_box_side_px", 14)),
-            unheld_min_score=float(weapon_cfg.get("unheld_min_score", 0.65)),
-            unknown_min_score=float(weapon_cfg.get("hands_hidden_min_score", 0.55)),
-            reach=float(weapon_cfg.get("hand_reach", 0.25)),
-            max_frame_frac=float(weapon_cfg.get("max_frame_fraction", 0.25)),
-            max_person_frac=float(weapon_cfg.get("max_person_fraction", 0.45)),
-            max_person_iou=float(weapon_cfg.get("max_person_iou", 0.5)),
-            class_min_score=weapon_cfg.get("class_min_score") or {},
-        ),
-        weapon_confirmer=WeaponConfirmer(window=int(weapon_cfg.get("confirm_window", 6)),
-                                         min_hits=int(weapon_cfg.get("confirm_hits", 4)),
-                                         strong_score=float(weapon_cfg.get("strong_score", 0.7)),
-                                         strong_hits=int(weapon_cfg.get("strong_hits", 2))),
-        static_filter=StaticObjectFilter(still_seconds=float(weapon_cfg.get("fixture_still_seconds", 20)),
-                                         forget_seconds=float(weapon_cfg.get("fixture_forget_seconds", 600))),
+        **dict(zip(("weapon_screen", "weapon_confirmer", "static_filter"), weapon_guards(weapon_cfg))),
         associates=AssociateMonitor.from_config(cfg.get("association")),
         ptz_follow=bool((cfg.get("ptz_follow") or {}).get("enabled", True)),
     ))

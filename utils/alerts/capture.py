@@ -68,6 +68,11 @@ class AlertCapturer:
         if result is None:
             return False
         image, (x1, y1, x2, y2) = result
+        from utils.privacy import blur_bystanders, mode as privacy_mode
+        if privacy_mode() == "all":          # other people in the still: faces pixelated
+            z = image.shape[1] / max(1, x2 - x1)
+            bx1, by1, bx2, by2 = map(float, bbox)
+            blur_bystanders(image, [((bx1 - x1) * z, (by1 - y1) * z, (bx2 - x1) * z, (by2 - y1) * z)])
         ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, CAPTURE_QUALITY])
         if not ok:
             return False

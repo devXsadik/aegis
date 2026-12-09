@@ -263,3 +263,25 @@ class WeaponScreen:
                 raised = bool(held) and raised_weapon(w["bbox"], boxes[key], kpts, self.reach)
                 kept[key] = {**w, "held": held, "raised": raised}
         return kept
+
+
+def weapon_guards(weapon_cfg: Optional[dict]) -> tuple:
+    """(WeaponScreen, WeaponConfirmer, StaticObjectFilter) from config.yaml's `weapon:` section.
+    One place, so the pipeline and the alert-chain ablation (training/eval_alert_chain.py) use the
+    same guards with the same settings."""
+    c = weapon_cfg or {}
+    screen = WeaponScreen(
+        min_side_px=int(c.get("min_box_side_px", 14)),
+        unheld_min_score=float(c.get("unheld_min_score", 0.65)),
+        unknown_min_score=float(c.get("hands_hidden_min_score", 0.55)),
+        reach=float(c.get("hand_reach", 0.25)),
+        max_frame_frac=float(c.get("max_frame_fraction", 0.25)),
+        max_person_frac=float(c.get("max_person_fraction", 0.45)),
+        max_person_iou=float(c.get("max_person_iou", 0.5)),
+        class_min_score=c.get("class_min_score") or {},
+    )
+    confirmer = WeaponConfirmer(window=int(c.get("confirm_window", 6)), min_hits=int(c.get("confirm_hits", 4)),
+                                strong_score=float(c.get("strong_score", 0.7)), strong_hits=int(c.get("strong_hits", 2)))
+    static = StaticObjectFilter(still_seconds=float(c.get("fixture_still_seconds", 20)),
+                                forget_seconds=float(c.get("fixture_forget_seconds", 600)))
+    return screen, confirmer, static

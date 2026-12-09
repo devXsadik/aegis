@@ -120,12 +120,14 @@ class WeaponDetector:
     hand_crop_frac = 0.6
     tiles = 0
     tta = False
+    score_temperature = 1.0
     _turn = 0
 
     def __init__(self, model_path: str, conf_threshold: float = 0.4, device: str = "cpu",
                  mode: str = "both", crop_size: int = 640, max_crops: int = 4, min_person_px: int = 40,
                  hand_crops: bool = False, hand_crop_size: int = 320, max_hand_crops: int = 4,
-                 hand_crop_frac: float = 0.6, tiles: int = 0, tta: bool = False, model=None):
+                 hand_crop_frac: float = 0.6, tiles: int = 0, tta: bool = False, model=None,
+                 score_temperature: float = 1.0):
         self.model = model if model is not None else YOLO(model_path)
         self.names = dict(getattr(self.model, "names", {}) or {})
         self.conf_threshold = conf_threshold
@@ -140,11 +142,26 @@ class WeaponDetector:
         self.hand_crop_frac = hand_crop_frac
         self.tiles = int(tiles or 0)
         self.tta = bool(tta)                    # flipped + rescaled passes (Ultralytics augment)
+        # Temperature from training/calibration.py: score' = sigmoid(logit(score) / T). 1 = raw scores.
+        self.score_temperature = float(score_temperature or 1.0)
         self._turn = 0                         # rotates the close look through a crowd
         self._lock = lock_for(device)
 
+    def _scale(self, p: float) -> float:
+        if self.score_temperature == 1.0:
+            return p
+        p = min(max(float(p), 1e-6), 1 - 1e-6)
+        return float(1 / (1 + np.exp(-np.log(p / (1 - p)) / self.score_temperature)))
+
+    def _raw_threshold(self) -> float:
+        """The raw model score whose scaled value is conf_threshold (the model filters raw scores)."""
+        if self.score_temperature == 1.0:
+            return self.conf_threshold
+        c = min(max(self.conf_threshold, 1e-6), 1 - 1e-6)
+        return float(1 / (1 + np.exp(-np.log(c / (1 - c)) * self.score_temperature)))
+
     def _det(self, x1, y1, x2, y2, conf, cls) -> dict:
-        return {"bbox": (x1, y1, x2, y2), "score": conf, "class_id": cls,
+        return {"bbox": (x1, y1, x2, y2), "score": self._scale(conf), "class_id": cls,
                 "class_name": self.names.get(cls, "weapon")}
 
     def _pick(self, people) -> list:
@@ -226,7 +243,7 @@ class WeaponDetector:
             return []
         with self._lock:
             extra = {"augment": True} if self.tta else {}
-            results = self.model([img for _, _, img in looks], conf=self.conf_threshold, verbose=False,
+            results = self.model([img for _, _, img in looks], conf=self._raw_threshold(), verbose=False,
                                  device=self.device, **extra)
             per_image = [read_boxes([r]) for r in results]       # tensor reads inside the lock
         dets = []

@@ -11,3 +11,6 @@ opencv-python-headless>=4.10
 PyYAML>=6.0
 matplotlib>=3.8                  # dataset card histogram, result charts
 numpy
+onnxruntime>=1.18                # ONNX export checks, INT8 quantisation (scripts/quantize_models.py)
+scipy>=1.11                      # tracking metrics (Hungarian), temperature fit
+Pillow>=10                       # synthetic plates; needs libraqm for Bangla (apt-get install libraqm0 fonts-noto-core)
