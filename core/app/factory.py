@@ -17,7 +17,7 @@ from utils.system import logger
 from utils.live_names import live_criminal_names
 from core.analysis.behavior import configure_behavior
 from core.analysis.association import AssociateMonitor
-from core.analysis.weapon_confirm import StaticObjectFilter, WeaponConfirmer, WeaponScreen
+from core.analysis.weapon_confirm import weapon_guards
 from utils.config import model_path, model_setting, vehicle_mode
 
 
@@ -38,6 +38,33 @@ def _shared(key, factory):
         if key not in _SHARED:
             _SHARED[key] = factory()
         return _SHARED[key]
+
+
+def _face_matcher(cfg, face_tolerance, watchlist_store):
+    """`face_matcher: dlib` (the 2-vote dlib matcher in worker processes) or `embedder` (the
+    SFace / ArcFace / AdaFace model chosen by FACE_EMBEDDER, core/recognition/embed_matcher.py,
+    optionally pooling each track's best faces: `face_track_aggregate`). One per process, shared
+    by every camera thread."""
+    kind = str(cfg.get("face_matcher", "dlib")).lower()
+    if kind == "embedder":
+        from core.recognition import embedder
+        from core.recognition.embed_matcher import EmbedMatcher
+        emb = embedder.get()
+        if emb.available():
+            aggregate = bool(cfg.get("face_track_aggregate", False))
+            threshold = float(cfg.get("face_embed_threshold", 0.5))
+            logger.info(f"Face matcher: {emb.name} (cosine >= {threshold}"
+                        + (", track aggregation" if aggregate else "") + ")")
+            return _shared(("face-embed", emb.name, threshold, aggregate), lambda: EmbedMatcher(
+                emb, watchlist_store.load_face_embeddings, threshold=threshold,
+                min_margin=float(cfg.get("face_embed_margin", 0.05)), aggregate=aggregate))
+        logger.warning(f"Face matcher: {emb.name} model not installed, using dlib")
+    return _shared(
+        ("face", face_tolerance),
+        lambda: FaceRecognizerDB(tolerance=face_tolerance, cache_ttl=30.0,
+                                 loader=watchlist_store.load_face_encodings,
+                                 out_of_process=os.getenv("FACE_OUT_OF_PROCESS", "true").lower() == "true"),
+    )
 
 
 def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
@@ -100,6 +127,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
                     max_hand_crops=int(weapon_opts.get("max_hand_crops", 4)),
                     tiles=int(weapon_opts.get("tiles", 0)),
                     tta=bool(weapon_opts.get("tta", False)),
+                    score_temperature=float(weapon_opts.get("score_temperature", 1.0)),
                 ),
             )
             logger.info(f"Weapon detector: ENABLED ({weapon_detector.mode})")
@@ -132,12 +160,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
     human_tracker = HumanTracker(appearance, algorithm)
     vehicle_tracker = VehicleTracker(appearance, algorithm)
     logger.info(f"Tracker: {algorithm}" + ("" if algorithm == "bytetrack" else f" ({appearance})"))
-    face_recognizer = _shared(
-        ("face", face_tolerance),
-        lambda: FaceRecognizerDB(tolerance=face_tolerance, cache_ttl=30.0,
-                                 loader=watchlist_store.load_face_encodings,
-                                 out_of_process=os.getenv("FACE_OUT_OF_PROCESS", "true").lower() == "true"),
-    )
+    face_recognizer = _face_matcher(cfg, face_tolerance, watchlist_store)
     pose_cfg = cfg.get("pose", {})
     pose_analyzer = None
     if pose_cfg.get("enabled", True):
@@ -166,9 +189,9 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
             action_recognizer = None
 
     from core.analysis.fight import FightDetector
-    fight_detector = FightDetector.from_config(cfg.get("fight")) if pose_analyzer is not None else None
+    fight_detector = FightDetector.from_config(cfg.get("fight"), base_dir) if pose_analyzer is not None else None
     if fight_detector:
-        logger.info("Fight heuristic: ENABLED (unverified; see core/analysis/fight.py)")
+        logger.info(f"Fight detection: ENABLED ({type(fight_detector).__name__}; review required)")
 
     fire_detector = None
     fire_path = model_path(base_dir, model_dir, "fire_detector", "fire_smoke_yolo.pt")
@@ -205,8 +228,20 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
             logger.info(f"ANPR: plate detector {plate_path}")
         else:
             logger.warning("ANPR: no plate detector (models/plate_yolo.pt): OCR runs on whole vehicle crops")
+        plate_reader = None
+        if anpr_cfg.get("recognizer", "easyocr") == "platenet":
+            from core.analysis.plate_reader import MODEL_PATH, PlateNetReader
+            reader_path = os.path.join(base_dir, anpr_cfg["reader_model"]) if anpr_cfg.get("reader_model") else str(MODEL_PATH)
+            if plate_det is None:
+                logger.warning("ANPR: PlateNet needs the plate detector (tight crops): using EasyOCR")
+            elif os.path.exists(reader_path):
+                plate_reader = PlateNetReader(reader_path, float(anpr_cfg.get("reader_min_conf", 0.5)))
+                logger.info(f"ANPR: PlateNet reader {reader_path} (EasyOCR fallback)")
+            else:
+                logger.warning(f"ANPR: no PlateNet model at {reader_path}: using EasyOCR")
         anpr = _shared(
-            ("anpr", tuple(anpr_cfg.get("languages", ["en"])), plate_path if plate_det else None),
+            ("anpr", tuple(anpr_cfg.get("languages", ["en"])), plate_path if plate_det else None,
+             plate_reader.model_path if plate_reader else None),
             lambda: LicensePlateRecognizer(
                 languages=anpr_cfg.get(
                     "languages",
@@ -214,6 +249,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
                 ),
                 gpu=anpr_cfg.get("gpu", model_setting(base_dir, "anpr_ocr", "gpu", False)),
                 plate_detector=plate_det,
+                plate_reader=plate_reader,
             ),
         )
         plate_db = LicensePlateDatabase(loader=watchlist_store.load_watchlisted_plates)
@@ -248,11 +284,13 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
         vehicle_tracker=vehicle_tracker,
         person_confirm_conf=float(cfg.get("person_confirm_conf", 0.6)),
     ))
-    pipeline.add_stage(RecognitionStage(
+    recognition_stage = RecognitionStage(
         face_recognizer=face_recognizer,
         criminal_names=criminal_names,
         rerecognize_every=cfg.get("rerecognize_every", 30),
-    ))
+        use_pose_head=bool(cfg.get("face_pose_head", True)),
+    )
+    pipeline.add_stage(recognition_stage)
     behavior_stage = BehaviorStage(
         pose_analyzer=pose_analyzer,
         anomaly_detector=anomaly_detector,
@@ -270,6 +308,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
     )
     pipeline.add_stage(behavior_stage)
     detection_stage.pose_source = behavior_stage       # wrists for the weapon model's hand crops
+    recognition_stage.pose_source = behavior_stage     # head crops for the face search
     pipeline.add_stage(AnalyticsStage())
     weapon_cfg = cfg.get("weapon") or {}
     pipeline.add_stage(OutputStage(
@@ -277,22 +316,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
         evidence_throttle_seconds=cfg.get("evidence_throttle_seconds", 10.0),
         alarm_interval_seconds=cfg.get("alarm_interval_seconds", 5.0),
         alarm_callback=play_alarm,
-        weapon_screen=WeaponScreen(
-            min_side_px=int(weapon_cfg.get("min_box_side_px", 14)),
-            unheld_min_score=float(weapon_cfg.get("unheld_min_score", 0.65)),
-            unknown_min_score=float(weapon_cfg.get("hands_hidden_min_score", 0.55)),
-            reach=float(weapon_cfg.get("hand_reach", 0.25)),
-            max_frame_frac=float(weapon_cfg.get("max_frame_fraction", 0.25)),
-            max_person_frac=float(weapon_cfg.get("max_person_fraction", 0.45)),
-            max_person_iou=float(weapon_cfg.get("max_person_iou", 0.5)),
-            class_min_score=weapon_cfg.get("class_min_score") or {},
-        ),
-        weapon_confirmer=WeaponConfirmer(window=int(weapon_cfg.get("confirm_window", 6)),
-                                         min_hits=int(weapon_cfg.get("confirm_hits", 4)),
-                                         strong_score=float(weapon_cfg.get("strong_score", 0.7)),
-                                         strong_hits=int(weapon_cfg.get("strong_hits", 2))),
-        static_filter=StaticObjectFilter(still_seconds=float(weapon_cfg.get("fixture_still_seconds", 20)),
-                                         forget_seconds=float(weapon_cfg.get("fixture_forget_seconds", 600))),
+        **dict(zip(("weapon_screen", "weapon_confirmer", "static_filter"), weapon_guards(weapon_cfg))),
         associates=AssociateMonitor.from_config(cfg.get("association")),
         ptz_follow=bool((cfg.get("ptz_follow") or {}).get("enabled", True)),
     ))

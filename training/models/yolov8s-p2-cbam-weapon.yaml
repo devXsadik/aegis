@@ -1,0 +1,72 @@
+# E8: the P2 model (yolov8s-p2-weapon.yaml) plus CBAM attention on each of the four feature maps
+# that go into the detection head.
+#
+# CBAM (Woo et al., ECCV 2018) re-weights a feature map twice: per channel ("what" to look at,
+# from average- and max-pooled descriptors) and per position ("where", a 7x7 conv over the
+# channel-pooled map). The idea for this task: a thin blade is a few bright, elongated pixels next
+# to a hand; attention can raise those positions over clothing texture.
+#
+# The CBAM layers are appended AFTER the neck (28-31) instead of being inserted into it, so layers
+# 0-27 keep the same indices as the P2 model and take the same pretrained weights; only the four
+# attention blocks and the head start fresh. Detect reads the refined maps 28-31.
+#
+# Ultralytics has CBAM (ultralytics.nn.modules.conv) but parse_model does not know the name:
+# training/models/__init__.py registers it before the model is built. CBAM's argument is its
+# input channel count and is NOT width-scaled, so this file is for scale "s" only
+# (P2=64, P3=128, P4=256, P5=512 channels at width 0.5).
+#
+# If it does not beat E4 on the test split, report that: a negative ablation result is a result.
+
+nc: 3 # blade, firearm, blunt (training/build_weapon_dataset.py CLASSES)
+scales:
+  # [depth, width, max_channels]
+  s: [0.33, 0.50, 1024]
+
+backbone:
+  # [from, repeats, module, args]
+  - [-1, 1, Conv, [64, 3, 2]] # 0-P1/2
+  - [-1, 1, Conv, [128, 3, 2]] # 1-P2/4
+  - [-1, 3, C2f, [128, True]] # 2  stride-4 feature: the new head reads this
+  - [-1, 1, Conv, [256, 3, 2]] # 3-P3/8
+  - [-1, 6, C2f, [256, True]] # 4
+  - [-1, 1, Conv, [512, 3, 2]] # 5-P4/16
+  - [-1, 6, C2f, [512, True]] # 6
+  - [-1, 1, Conv, [1024, 3, 2]] # 7-P5/32
+  - [-1, 3, C2f, [1024, True]] # 8
+  - [-1, 1, SPPF, [1024, 5]] # 9
+
+head:
+  # top-down
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 6], 1, Concat, [1]] # cat backbone P4
+  - [-1, 3, C2f, [512]] # 12
+
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 4], 1, Concat, [1]] # cat backbone P3
+  - [-1, 3, C2f, [256]] # 15 (P3/8)
+
+  # NEW: one more upsampling step down to stride 4
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 2], 1, Concat, [1]] # cat backbone P2
+  - [-1, 3, C2f, [128]] # 18 (P2/4, extra-small objects)
+
+  # bottom-up
+  - [-1, 1, Conv, [128, 3, 2]]
+  - [[-1, 15], 1, Concat, [1]] # cat head P3
+  - [-1, 3, C2f, [256]] # 21 (P3/8)
+
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [[-1, 12], 1, Concat, [1]] # cat head P4
+  - [-1, 3, C2f, [512]] # 24 (P4/16)
+
+  - [-1, 1, Conv, [512, 3, 2]]
+  - [[-1, 9], 1, Concat, [1]] # cat head P5
+  - [-1, 3, C2f, [1024]] # 27 (P5/32)
+
+  # attention on each detection input
+  - [18, 1, CBAM, [64, 7]] # 28 (P2)
+  - [21, 1, CBAM, [128, 7]] # 29 (P3)
+  - [24, 1, CBAM, [256, 7]] # 30 (P4)
+  - [27, 1, CBAM, [512, 7]] # 31 (P5)
+
+  - [[28, 29, 30, 31], 1, Detect, [nc]] # Detect on the attention-refined maps

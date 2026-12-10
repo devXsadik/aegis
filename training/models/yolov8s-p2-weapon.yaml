@@ -1,0 +1,62 @@
+# YOLOv8s with a P2 (stride-4) detection head, for weapons that are 15-40 px on a CCTV frame.
+#
+# Stock YOLOv8 predicts from three feature maps: P3 (stride 8), P4 (16), P5 (32). At imgsz 960 a
+# 20 px knife covers 2-3 cells of the P3 grid, and after the downsampling in the backbone very
+# little of it is left. This file adds a fourth branch to the neck that upsamples once more and
+# joins the stride-4 backbone feature (layer 2), then a fourth Detect input at stride 4 (layer 18).
+# The bottom-up path (19-27) then carries that fine detail back to P3-P5.
+#
+# Same layout as Ultralytics' yolov8-p2.yaml, kept here so the change is visible in this repo and
+# can be explained line by line. Layers 0-9 (backbone) take the COCO yolov8s.pt weights unchanged;
+# the neck and head are trained on our data (training/train_detector.py: YOLO(arch).load(weights)).
+#
+# Cost: 28.6 -> 36.9 GFLOPs at 640 px (+29 %); training/eval_detector.py reports the real ms/frame.
+# The "s" in the file name picks the scale below.
+
+nc: 3 # blade, firearm, blunt (training/build_weapon_dataset.py CLASSES)
+scales:
+  # [depth, width, max_channels]
+  s: [0.33, 0.50, 1024]
+
+backbone:
+  # [from, repeats, module, args]
+  - [-1, 1, Conv, [64, 3, 2]] # 0-P1/2
+  - [-1, 1, Conv, [128, 3, 2]] # 1-P2/4
+  - [-1, 3, C2f, [128, True]] # 2  stride-4 feature: the new head reads this
+  - [-1, 1, Conv, [256, 3, 2]] # 3-P3/8
+  - [-1, 6, C2f, [256, True]] # 4
+  - [-1, 1, Conv, [512, 3, 2]] # 5-P4/16
+  - [-1, 6, C2f, [512, True]] # 6
+  - [-1, 1, Conv, [1024, 3, 2]] # 7-P5/32
+  - [-1, 3, C2f, [1024, True]] # 8
+  - [-1, 1, SPPF, [1024, 5]] # 9
+
+head:
+  # top-down
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 6], 1, Concat, [1]] # cat backbone P4
+  - [-1, 3, C2f, [512]] # 12
+
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 4], 1, Concat, [1]] # cat backbone P3
+  - [-1, 3, C2f, [256]] # 15 (P3/8)
+
+  # NEW: one more upsampling step down to stride 4
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 2], 1, Concat, [1]] # cat backbone P2
+  - [-1, 3, C2f, [128]] # 18 (P2/4, extra-small objects)
+
+  # bottom-up
+  - [-1, 1, Conv, [128, 3, 2]]
+  - [[-1, 15], 1, Concat, [1]] # cat head P3
+  - [-1, 3, C2f, [256]] # 21 (P3/8)
+
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [[-1, 12], 1, Concat, [1]] # cat head P4
+  - [-1, 3, C2f, [512]] # 24 (P4/16)
+
+  - [-1, 1, Conv, [512, 3, 2]]
+  - [[-1, 9], 1, Concat, [1]] # cat head P5
+  - [-1, 3, C2f, [1024]] # 27 (P5/32)
+
+  - [[18, 21, 24, 27], 1, Detect, [nc]] # Detect(P2, P3, P4, P5): four scales instead of three

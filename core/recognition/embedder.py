@@ -118,6 +118,7 @@ class ArcFaceEmbedder(_YuNetDetect, Embedder):
     """512-d ArcFace-family ONNX model (input 1x3x112x112, RGB, (x-127.5)/127.5)."""
 
     dim = 512
+    bgr = False                       # channel order the model was trained on
 
     def __init__(self, path: Path = ARCFACE_MODEL):
         self.path = Path(path)
@@ -147,21 +148,43 @@ class ArcFaceEmbedder(_YuNetDetect, Embedder):
         face = align_112(bgr, row)
         if face is None:
             return None
-        blob = ((face[:, :, ::-1].astype(np.float32) - 127.5) / 127.5).transpose(2, 0, 1)[None]
+        px = face if self.bgr else face[:, :, ::-1]
+        blob = ((px.astype(np.float32) - 127.5) / 127.5).transpose(2, 0, 1)[None]
         v = np.asarray(self._run(np.ascontiguousarray(blob))).ravel().astype(np.float32)
         return v / (np.linalg.norm(v) + 1e-9)
+
+
+ADAFACE_MODEL = Path(os.getenv("FACE_ADAFACE_MODEL") or Path(__file__).resolve().parents[2] / "models"
+                     / "face_adaface.onnx")
+
+
+class AdaFaceEmbedder(ArcFaceEmbedder):
+    """AdaFace (Kim et al., CVPR 2022): margin adapted to image quality, so low-resolution, blurred
+    faces — the CCTV case — are embedded better. Same 112x112 alignment, BGR input, (x/255-0.5)/0.5
+    (= (x-127.5)/127.5). Export an IR-50/IR-101 checkpoint to ONNX as models/face_adaface.onnx."""
+
+    bgr = True
+
+    def __init__(self, path: Path = ADAFACE_MODEL):
+        super().__init__(path)
+        self.name = f"adaface-{self.path.stem}"
 
 
 _current: Optional[Embedder] = None
 
 
-def choose() -> Embedder:
-    """FACE_EMBEDDER=arcface uses the ArcFace model when its file exists, else SFace."""
-    if os.getenv("FACE_EMBEDDER", "sface").lower() == "arcface":
-        arc = ArcFaceEmbedder()
-        if arc.available():
-            return arc
+def by_name(name: str) -> Embedder:
+    """sface | arcface | adaface (an unavailable model falls back to SFace)."""
+    name = name.lower()
+    model = ArcFaceEmbedder() if name == "arcface" else AdaFaceEmbedder() if name == "adaface" else None
+    if model is not None and model.available():
+        return model
     return SFaceEmbedder()
+
+
+def choose() -> Embedder:
+    """FACE_EMBEDDER=arcface|adaface uses that model when its file exists, else SFace."""
+    return by_name(os.getenv("FACE_EMBEDDER", "sface"))
 
 
 def get() -> Embedder:

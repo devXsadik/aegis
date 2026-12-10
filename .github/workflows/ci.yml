@@ -154,7 +154,8 @@ jobs:
       - name: Build the application image
         run: docker build -t aegis-app:ci .
       - name: Scan the image (Trivy, fail on fixable critical)
-        uses: aquasecurity/trivy-action@0.28.0
+        # Pinned by commit: the action's tags were hijacked in March 2026 (GHSA-69fq-xp46-6x23); 0.28.0 no longer resolves.
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1  # v0.35.0
         with:
           image-ref: aegis-app:ci
           severity: CRITICAL

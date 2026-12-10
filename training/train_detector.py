@@ -66,20 +66,40 @@ def split_leaks(root: Path) -> dict:
     return out
 
 
+def parse_overrides(items) -> dict:
+    """["imgsz=960", "arch=x.yaml", "mixup=0.1", "freeze=null"] → typed dict (YAML scalars)."""
+    import yaml
+    out = {}
+    for item in items or []:
+        if "=" not in item:
+            raise SystemExit(f"--set expects KEY=VALUE, got {item!r}")
+        k, v = item.split("=", 1)
+        out[k.strip()] = yaml.safe_load(v)
+    return out
+
+
 def main(argv=None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--data", required=True)
     ap.add_argument("--config", default=str(Path(__file__).parent / "configs" / "detector.yaml"))
     ap.add_argument("--out", default="runs")
     ap.add_argument("--install", default="", help="Copy best.pt (+ labels.json) to this path when done")
+    ap.add_argument("--seed", type=int, default=None, help="overrides the config's seed (run 3 seeds for mean ± std)")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                    help="override a config entry, e.g. --set imgsz=960 --set arch=yolov8s-p2-weapon.yaml")
+    ap.add_argument("--task-name", default="detector", help="runs/<task-name>/<time>/")
+    ap.add_argument("--no-export", action="store_true", help="skip the ONNX export (experiments)")
     ap.add_argument("--allow-leak", action="store_true",
                     help="train even though val/test images are also in train (the score is then meaningless)")
     args = ap.parse_args(argv)
     cfg = load_yaml(args.config)
+    cfg.update(parse_overrides(args.set))
+    if args.seed is not None:
+        cfg["seed"] = args.seed
     seed_everything(cfg.get("seed", 13))
     from ultralytics import YOLO
 
-    out = run_dir(args.out, "detector", cfg)
+    out = run_dir(args.out, args.task_name, cfg)
     root = unpack(args.data, str(out / "data"))
     # Never mutate the source data.yaml — write a run-local copy with an absolute path.
     src_yaml = (root / "data.yaml").read_text()
@@ -101,6 +121,10 @@ def main(argv=None) -> dict:
     # `arch` (e.g. yolov8s-p2.yaml: an extra high-resolution head for tiny objects) is built fresh
     # and gets every matching layer from `weights`.
     arch = cfg.get("arch")
+    if arch:
+        from training.models import arch_path, register_custom_modules
+        register_custom_modules()                 # CBAM etc. in training/models/*.yaml
+        arch = arch_path(arch)
     model = YOLO(arch).load(weights) if arch else YOLO(weights)
     extra = {k: cfg[k] for k in ("scale", "copy_paste", "translate", "hsv_h", "hsv_s", "hsv_v",
                                  "perspective", "erasing", "lr0", "freeze") if k in cfg}
@@ -136,9 +160,13 @@ def main(argv=None) -> dict:
         "device": device,
         "weights": weights,
         "arch": arch,
+        "imgsz": imgsz,
+        "seed": int(cfg.get("seed", 13)),
+        "best_pt": str(best),
     }
-    onnx_path = trained.export(format="onnx", imgsz=imgsz, opset=17)
-    Path(onnx_path).rename(out / "model.onnx")
+    if not args.no_export:
+        onnx_path = trained.export(format="onnx", imgsz=imgsz, opset=17)
+        Path(onnx_path).rename(out / "model.onnx")
     labels = {"version": f"det-{out.name}", "names": names, "task": "detect"}
     (out / "labels.json").write_text(json.dumps(labels, indent=2))
     save_metrics(out, metrics)

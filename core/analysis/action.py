@@ -138,34 +138,41 @@ class ActionRecognizer:
                 self._results.pop(tid, None)
 
     def _clip(self, tid: int, frame_shape) -> Optional[np.ndarray]:
-        """(1, 2, 100, 17, 3) model input, preprocessed like mmaction2's PreNormalize2D +
-        UniformSampleFrames + FormatGCNInput."""
-        frames = [(t, a) for t, a in self._history if tid in a]
-        if len(frames) < 4 or frames[-1][0] - frames[0][0] < 1.0:
-            return None
-        # The other person: whoever is closest now (no one nearby → zeros, as in NTU single-person clips)
-        me = frames[-1][1][tid]
-        my_h = max(1.0, float(np.ptp(me[:, 1])))
-        others = [(float(np.linalg.norm(a[:, :2].mean(0) - me[:, :2].mean(0))), o)
-                  for o, a in frames[-1][1].items() if o != tid]
-        dist, other = min(others, default=(np.inf, None), key=lambda x: x[0])
-        if dist > 2.5 * my_h:
-            other = None
+        return make_clip(list(self._history), tid, frame_shape)
 
-        # Resample to NTU's 30 fps by time (pose runs slower), then sample like mmaction2's test mode.
-        times = np.array([t for t, _ in frames])
-        n = int(np.clip(round((times[-1] - times[0]) * SOURCE_FPS), 1, CLIP_LEN * 4))
-        picks = np.abs(times[None, :] - np.linspace(times[0], times[-1], n)[:, None]).argmin(1)
-        inds = np.arange(CLIP_LEN) % n if n < CLIP_LEN else (np.arange(CLIP_LEN) * n) // CLIP_LEN
-        picks = picks[inds]
 
-        h, w = frame_shape[:2]
-        scale = np.array([w / 2, h / 2], np.float32)
-        clip = np.zeros((1, NUM_PERSON, CLIP_LEN, NUM_JOINTS, 3), np.float32)
-        for i, k in enumerate(picks):
-            people = frames[k][1]
-            for m, who in enumerate((tid, other)):
-                if who is not None and who in people:         # absent person stays all zeros
-                    clip[0, m, i, :, :2] = (people[who][:, :2] - scale) / scale
-                    clip[0, m, i, :, 2] = people[who][:, 2]
-        return clip
+def make_clip(history, tid, frame_shape) -> Optional[np.ndarray]:
+    """(1, 2, 100, 17, 3) model input, preprocessed like mmaction2's PreNormalize2D +
+    UniformSampleFrames + FormatGCNInput. `history`: [(t, {track_id: (17, 3) pixels})] oldest first.
+
+    Shared by the runtime and the trainers (training/train_fight.py), so a model is trained on
+    exactly the input it will see."""
+    frames = [(t, a) for t, a in history if tid in a]
+    if len(frames) < 4 or frames[-1][0] - frames[0][0] < 1.0:
+        return None
+    # The other person: whoever is closest now (no one nearby → zeros, as in NTU single-person clips)
+    me = frames[-1][1][tid]
+    my_h = max(1.0, float(np.ptp(me[:, 1])))
+    others = [(float(np.linalg.norm(a[:, :2].mean(0) - me[:, :2].mean(0))), o)
+              for o, a in frames[-1][1].items() if o != tid]
+    dist, other = min(others, default=(np.inf, None), key=lambda x: x[0])
+    if dist > 2.5 * my_h:
+        other = None
+
+    # Resample to NTU's 30 fps by time (pose runs slower), then sample like mmaction2's test mode.
+    times = np.array([t for t, _ in frames])
+    n = int(np.clip(round((times[-1] - times[0]) * SOURCE_FPS), 1, CLIP_LEN * 4))
+    picks = np.abs(times[None, :] - np.linspace(times[0], times[-1], n)[:, None]).argmin(1)
+    inds = np.arange(CLIP_LEN) % n if n < CLIP_LEN else (np.arange(CLIP_LEN) * n) // CLIP_LEN
+    picks = picks[inds]
+
+    h, w = frame_shape[:2]
+    scale = np.array([w / 2, h / 2], np.float32)
+    clip = np.zeros((1, NUM_PERSON, CLIP_LEN, NUM_JOINTS, 3), np.float32)
+    for i, k in enumerate(picks):
+        people = frames[k][1]
+        for m, who in enumerate((tid, other)):
+            if who is not None and who in people:         # absent person stays all zeros
+                clip[0, m, i, :, :2] = (people[who][:, :2] - scale) / scale
+                clip[0, m, i, :, 2] = people[who][:, 2]
+    return clip

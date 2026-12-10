@@ -22,6 +22,10 @@ models:
     device: "auto"
     description: "BD deshi weapons (ramda, chapati, churi, boti, sickle, sword, axe, rod, pistol, rifle)"
     # Train: python -m training.train_detector --data datasets/weapons --config training/configs/weapon.yaml --install models/weapon_yolo.pt
+    # Run det-20261124-120822 (YOLOv8s, 80 epochs, 136 photos of datasets/weapons_all, val == train).
+    # Its mAP50 0.85 is training-set memory. Leak-free scores (2026-12-10, test images not in its
+    # training set; runs/detector/20261124-120822/honest_eval/): synthetic CCTV-size weapons mAP50 0.02,
+    # recall 1.8 % at conf 0.4; boxes on 16-19 % of weapon-free images. Replace it (docs/WEAPON_DETECTOR.md).
 
   vehicle_detector:
     name: "YOLOv8l"

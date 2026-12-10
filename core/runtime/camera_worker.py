@@ -192,6 +192,8 @@ def run_camera_loop(
     stream_quality = int(os.getenv("STREAM_QUALITY", "80"))
     # "clean": people marked, nothing else (dashboard default). "full": the whole HUD in the stream.
     overlay = StreamOverlay() if os.getenv("STREAM_HUD", "clean").lower() != "full" else None
+    from utils.privacy import blur_bystanders, mode as _privacy_mode, subject_boxes
+    privacy_mode = _privacy_mode()
     fps_counter = 0
     fps_window_start = time.time()
     current_fps = 0.0
@@ -347,6 +349,10 @@ def run_camera_loop(
                             stream_img = cv2.resize(
                                 stream_img, (stream_width, int(stream_img.shape[0] * scale)),
                             )
+                    if privacy_mode != "off":       # bystanders' faces pixelated (utils/privacy.py)
+                        if stream_img is display or stream_img is frame:
+                            stream_img = stream_img.copy()
+                        blur_bystanders(stream_img, subject_boxes(ctx, stream_img.shape[1] / frame.shape[1]))
                     ok, buf = cv2.imencode(".jpg", stream_img, [cv2.IMWRITE_JPEG_QUALITY, stream_quality])
                     if ok:
                         jpeg = buf.tobytes()

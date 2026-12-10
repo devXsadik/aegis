@@ -28,6 +28,23 @@ def load_face_encodings() -> Tuple[List[np.ndarray], List[str]]:
         db.close()
 
 
+def load_face_embeddings(model_name: str) -> Tuple[List[np.ndarray], List[str]]:
+    """Watchlist vectors of one ArcFace-family model (`encoding_version == model_name`, float32),
+    for core/recognition/embed_matcher.py. Written at enrolment or by scripts/reembed_faces.py."""
+    from core.recognition.embedder import from_bytes
+    db = SessionLocal()
+    try:
+        vecs, names = [], []
+        for rec in db.query(FaceEncoding).filter(FaceEncoding.encoding_version == model_name).all():
+            v = from_bytes(rec.encoding)
+            if v.size > 0:
+                vecs.append(v.astype(np.float32))
+                names.append(rec.person.person_id)
+        return vecs, names
+    finally:
+        db.close()
+
+
 def load_watchlisted_plates() -> Set[str]:
     """Canonical plates of approved, unexpired vehicle watchlist entries (watchlist_gov)."""
     from backend.services.watchlist_gov import active_plates

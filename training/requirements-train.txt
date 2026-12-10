@@ -1,0 +1,16 @@
+# Training / experiment environment for the weapon detector (Kaggle, Colab, or a GPU box).
+# Separate from requirements.txt: the runtime stays on its pinned Ultralytics; training needs
+# YOLO26 (E5) and YOLO-World's CLIP (B1). torch / torchvision come with the Kaggle / Colab image.
+#
+#   pip install -r training/requirements-train.txt
+ultralytics>=8.4.0               # YOLO26 (E5); also builds the P2 / CBAM YAMLs in training/models
+git+https://github.com/ultralytics/CLIP.git   # YOLO-World text prompts (B1)
+deep-sort-realtime==1.3.2        # imported by core.detectors (WeaponDetector is reused for person crops)
+lap>=0.5.12
+opencv-python-headless>=4.10
+PyYAML>=6.0
+matplotlib>=3.8                  # dataset card histogram, result charts
+numpy
+onnxruntime>=1.18                # ONNX export checks, INT8 quantisation (scripts/quantize_models.py)
+scipy>=1.11                      # tracking metrics (Hungarian), temperature fit
+Pillow>=10                       # synthetic plates; needs libraqm for Bangla (apt-get install libraqm0 fonts-noto-core)

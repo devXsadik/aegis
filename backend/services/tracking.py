@@ -417,7 +417,7 @@ PIPELINE_TRACKED_TYPES = {"CRIMINAL_DETECTED", "PERSON_TRACKED", "WEAPON_DETECTE
 def _ref(key: str) -> str:
     """target_ref is 40 characters; long pipeline keys (camera ids are up to 50) keep a hash."""
     import hashlib
-    return key if len(key) <= 40 else f"{key[:28]}~{hashlib.sha1(key.encode()).hexdigest()[:11]}"
+    return key if len(key) <= 40 else f"{key[:28]}~{hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:11]}"
 
 
 def subject_from_alert(alert_type: str, camera_id: Optional[str], track_id: Optional[int],

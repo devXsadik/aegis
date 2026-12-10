@@ -17,7 +17,7 @@
   <img alt="Vite" src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" />
   <img alt="YOLOv8" src="https://img.shields.io/badge/YOLOv8-Ultralytics-111F68" />
   <img alt="OpenCV" src="https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-202-success" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-500%2B-success" />
   <img alt="CI" src="https://img.shields.io/badge/CI-ruff%20%2B%20pytest-blue" />
 </p>
 
@@ -40,7 +40,7 @@
 >
 > **Aegis answers one question, in real time:** *who (or what) is on this camera right now, should we care, and where exactly is it?*
 
-| 6 staged CV pipeline | Watchlist face match (DB encodings) | GPS on every critical alert | Capture basket | 202 automated tests |
+| 6 staged CV pipeline | Watchlist face match (DB encodings) | GPS on every critical alert | Capture basket | 500+ automated tests |
 | --- | --- | --- | --- | --- |
 | Detect → track → recognize → behave → analyze → output | YuNet + dlib encodings in Postgres / SQLite | Camera lat/lng + Maps link | Zoomed stills every few seconds during a red alert | Unit + integration, CI coverage gate |
 
@@ -62,6 +62,23 @@
 **Hero workflow:** a demo clip (or live camera) runs through the pipeline. A watchlisted face is matched; the HUD flashes; the hub posts to the API with GPS; the dashboard plays a sound, shows a red banner, drops a map pin, and stores evidence — while the capture basket fills with zoomed stills and an audit row records who saw what.
 
 ---
+
+## Models: what is pretrained and what is ours
+
+Solved problems keep proven pretrained models; the problem no public model solves gets our own data,
+architecture change and measurements.
+
+| Task | Model | Ours? |
+| --- | --- | --- |
+| **Weapon detection (deshi blades, firearms, blunt) at CCTV distance** | YOLOv8s + **P2 stride-4 head** ([`training/models/`](training/models)), trained on our staged CCTV sessions + BD_Deshi photos + synthetic composites + hard negatives; person-crop inference + N-of-W temporal confirmation | **Yes: dataset, architecture change, training, evaluation** |
+| Person detection, pose | YOLOv8 / YOLOv8-pose (COCO) | Pretrained, unchanged |
+| Faces | YuNet + dlib / SFace | Pretrained + our quality gate |
+| Vehicles, plates | YOLOv8 (COCO), EasyOCR | Pretrained + our Bangladeshi plate parser (`bd_plate.py`) |
+| Falls / staggering | ST-GCN (NTU-60) | Pretrained |
+
+Weapon detector experiments (baselines B1-B2, ablation E1-E8), all scored on the same held-out real
+footage: [`docs/WEAPON_DETECTOR.md`](docs/WEAPON_DETECTOR.md). Results table:
+`runs/experiments/results.md` after `make weapon-experiments` (to be filled in here once the runs are done).
 
 ## How it works
 
@@ -223,7 +240,7 @@ python scripts/simulate.py seed && python scripts/simulate.py run --speed 20   #
 **Requirements:** Python **3.10–3.12** (not 3.13+), Node 18+, macOS or Linux. Postgres is optional for local demos (`USE_SQLITE=true` by default).
 
 ```bash
-git clone https://github.com/0xdevabir/aegis-vision.git && cd aegis-vision
+git clone https://github.com/devXsadik/aegis.git && cd aegis
 
 ./scripts/setup.sh          # first time (or: make setup)
 # For a zero-Postgres demo, keep USE_SQLITE=true in .env (default)
@@ -433,6 +450,7 @@ Official marks live under `frontend/public/`. Use the system logo on the command
 | --- | --- |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Layout, data flow, stage list, alert path |
 | [`docs/DEFENSE.md`](docs/DEFENSE.md) | Graduation demo script, backups, viva Q&A |
+| [`docs/WEAPON_DETECTOR.md`](docs/WEAPON_DETECTOR.md) | Weapon detector: dataset protocol, P2 model, baselines and ablations, how to run them |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Developer setup and conventions |
 | [`docs/SYSTEM_REVIEW.md`](docs/SYSTEM_REVIEW.md) | Full-system review (2026-12): errors found and fixed, weapon / plate / map improvements, what to do next |
 | [`AGENTS.md`](AGENTS.md) | Contributor / coding-agent quick reference |
