@@ -92,3 +92,40 @@ def test_yunet_miss_falls_back_to_cnn_only_when_allowed(monkeypatch):
     enc, missed = face_detect.detect_and_encode(_img(100, 100), 1, True, 20, 0.0, face_recognition=fr)
     assert enc is None and missed is True
     assert [c[0] for c in fr.calls] == ["cnn"]           # CNN, never the slow multi-upsample HOG
+
+
+def test_enlarge_scale_only_for_small_crops():
+    assert face_detect.enlarge_scale(400, 300, 160, 4) == 1.0
+    assert face_detect.enlarge_scale(80, 60, 160, 4) == 160 / 60
+    assert face_detect.enlarge_scale(30, 20, 160, 4) == 4          # capped
+    assert face_detect.enlarge_scale(30, 20, 0, 4) == 1.0          # off
+
+
+class FakeYuNet:
+    """Records the input size; finds one 40 x 40 face at (20, 30) of whatever it is given."""
+
+    def __init__(self):
+        self.sizes = []
+
+    def setInputSize(self, size):
+        self.sizes.append(size)
+
+    def detect(self, img):
+        return 1, np.array([[20, 30, 40, 40] + [0] * 10 + [0.9]], np.float32)
+
+
+def test_small_crop_is_enlarged_and_boxes_map_back(monkeypatch):
+    det = FakeYuNet()
+    monkeypatch.setattr(face_detect, "_yunet", det)
+    monkeypatch.setattr(face_detect, "YUNET_MIN_SIDE", 160)
+    monkeypatch.setattr(face_detect, "YUNET_MAX_SCALE", 4.0)
+    boxes = face_detect.yunet_boxes(np.zeros((100, 80, 3), np.uint8))   # x2 → 160 x 200
+    assert det.sizes == [(160, 200)]
+    assert boxes == [(15, 30, 35, 10)]                  # (top, right, bottom, left) in the 80 x 100 crop
+
+
+def test_large_crop_is_not_resized(monkeypatch):
+    det = FakeYuNet()
+    monkeypatch.setattr(face_detect, "_yunet", det)
+    boxes = face_detect.yunet_boxes(np.zeros((300, 200, 3), np.uint8))
+    assert det.sizes == [(200, 300)] and boxes == [(30, 60, 70, 20)]

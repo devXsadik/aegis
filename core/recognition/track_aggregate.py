@@ -75,6 +75,11 @@ class TrackAggregator:
             return name, top
         return None
 
+    def forget(self, track_ids) -> None:
+        """Drop these tracks only (the live pipeline shares one aggregator between cameras)."""
+        for tid in track_ids:
+            self._pool.pop(tid, None)
+
     def prune(self, live_ids) -> None:
         for tid in [t for t in self._pool if t not in live_ids]:
             del self._pool[tid]

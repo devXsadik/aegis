@@ -14,15 +14,53 @@ from core.recognition.voting import IdentityVoter
 
 logger = logging.getLogger("HumanAnalysis")
 
+FACE_POINTS = ("nose", "left_eye", "right_eye")
+HEAD_POINTS = FACE_POINTS + ("left_ear", "right_ear")
+
+
+def head_region(pose, box, frame_shape):
+    """Where to look for a face, from the track's last pose keypoints (COCO-17, frame coordinates).
+
+    Returns (x1, y1, x2, y2), "away" when the person faces away from the camera (both shoulders
+    visible, no nose and no eye: YuNet can't find a face there), or None when the pose says too
+    little (fall back to the top of the person box). A square about 2.5 face-widths wide around the
+    head points keeps some context for the detector and absorbs the pose being a frame old.
+    """
+    if not pose:
+        return None
+    kpts = pose.get("kpts") or {}
+    shoulders = [kpts[k] for k in ("left_shoulder", "right_shoulder") if k in kpts]
+    if not any(k in kpts for k in FACE_POINTS):
+        return "away" if len(shoulders) == 2 else None
+    pts = [kpts[k] for k in HEAD_POINTS if k in kpts]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    face = 1.6 * max(max(xs) - min(xs), max(ys) - min(ys))           # eye/ear spread ≈ 0.6 face
+    if len(shoulders) == 2:
+        face = max(face, 0.55 * abs(shoulders[0][0] - shoulders[1][0]))
+    bx1, by1, bx2, by2 = box
+    face = max(face, 0.3 * (bx2 - bx1), 12.0)                         # nose only / side view
+    side = 2.5 * face
+    cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+    fh, fw = frame_shape[:2]
+    x1, y1 = max(0, int(cx - side / 2)), max(0, int(cy - side / 2))
+    x2, y2 = min(fw, int(cx + side / 2)), min(fh, int(cy + side / 2))
+    if x2 - x1 < 8 or y2 - y1 < 8:
+        return None
+    return x1, y1, x2, y2
+
 
 class RecognitionStage(PipelineStage):
     """Runs face recognition on tracked person ROIs in the background."""
 
     def __init__(self, face_recognizer, criminal_names: set,
                  rerecognize_every: int = 30, retry_base: float = 0.1, retry_max: float = 2.0,
-                 voter: IdentityVoter = None, enabled: bool = True):
+                 voter: IdentityVoter = None, enabled: bool = True, use_pose_head: bool = True):
         super().__init__(name="recognition", enabled=enabled)
         self.face_recognizer = face_recognizer
+        # Anything with `_last_poses` ({track id: pose}, e.g. the behavior stage; wired in the
+        # factory). With it the face search uses a crop around the head and skips people seen from behind.
+        self.pose_source = None
+        self.use_pose_head = use_pose_head
         self.criminal_names = criminal_names
         self.rerecognize_every = rerecognize_every
         # Until a name is confirmed a track is retried every `retry_base` seconds (so the second vote
@@ -75,6 +113,11 @@ class RecognitionStage(PipelineStage):
 
         live = {t.track_id for t in ctx.tracks}
         self.voter.prune(live)
+        forget = getattr(self.face_recognizer, "forget", None)       # per-track face pools (F1)
+        if forget is not None:
+            gone = [k for k in self._id_frame_count if k not in live]
+            if gone:
+                forget([(id(self), tid) for tid in gone])
         for tid in [k for k in self._id_name_map if k not in live]:
             self._id_name_map.pop(tid, None)
             self._id_frame_count.pop(tid, None)
@@ -83,6 +126,7 @@ class RecognitionStage(PipelineStage):
             self._next_try.pop(tid, None)
 
         now = time.monotonic()
+        poses = (getattr(self.pose_source, "_last_poses", None) or {}) if self.use_pose_head else {}
         # Biggest (closest) people first: they are the ones whose faces can be read, and the face
         # jobs are queued in this order.
         by_size = sorted(ctx.tracks, key=lambda t: -((t.to_ltrb()[2] - t.to_ltrb()[0]) * (t.to_ltrb()[3] - t.to_ltrb()[1])))
@@ -115,11 +159,22 @@ class RecognitionStage(PipelineStage):
                 and not coasting
             )
 
+            head = head_region(poses.get(track_id), (x1, y1, x2, y2), ctx.frame.shape) \
+                if should_recognize and poses else None
+            if head == "away":
+                # Seen from behind: no face to find. Not a miss either, so the retry stays quick
+                # for when they turn round.
+                should_recognize = False
+                self._next_try[track_id] = now + self.retry_base
+
             if should_recognize:
+                if head is not None:
+                    hx1, hy1, hx2, hy2 = head
+                    roi = ctx.frame[hy1:hy2, hx1:hx2]
                 # Faces are in the top of a full-body box; searching only that part makes the
                 # upsampled HOG pass several times cheaper. A box cut off by the frame bottom is a
                 # close-up whose face can sit lower, so it keeps the whole crop.
-                if y2 < fh - 2 and roi.shape[0] > 2 * roi.shape[1]:
+                elif y2 < fh - 2 and roi.shape[0] > 2 * roi.shape[1]:
                     roi = roi[: max(1, int(roi.shape[0] * 0.45))]
                 # Resize ROI if it's too large to prevent CPU bottleneck in HOG
                 MAX_ROI_HEIGHT = 400

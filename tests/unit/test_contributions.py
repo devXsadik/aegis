@@ -379,3 +379,15 @@ def test_plate_eval_scores_canonical_forms():
     s = score([canon("DHAKA METRO GA 12-3456"), None], [canon("DHAKA METRO GA 12-3456")] * 2)
     assert s["exact_plate"] == 0.5 and s["no_read"] == 0.5
     json.dumps(s)
+
+
+def test_eval_detector_leaves_out_images_the_model_trained_on(tmp_path):
+    from training.eval_detector import drop_seen, file_hashes
+    train, test = tmp_path / "train", tmp_path / "test"
+    train.mkdir(), test.mkdir()
+    (train / "a.jpg").write_bytes(b"same picture")
+    (test / "renamed.jpg").write_bytes(b"same picture")
+    (test / "new.jpg").write_bytes(b"other picture")
+    items = [(test / "renamed.jpg", []), (test / "new.jpg", [])]
+    kept, dropped = drop_seen(items, file_hashes([train]))
+    assert dropped == 1 and [p.name for p, _ in kept] == ["new.jpg"]

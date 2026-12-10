@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from core.pipeline.base import FrameContext
-from core.pipeline.stages.recognition import RecognitionStage
+from core.pipeline.stages.recognition import RecognitionStage, head_region
 
 
 class Track:
@@ -98,3 +98,51 @@ def test_misses_back_off_and_gone_tracks_are_forgotten():
     assert stage._next_try[1] - time.monotonic() > 0.5       # backed off (0.5 x 2)
     _run(stage, [], 1, wait=0)
     assert 1 not in stage._id_name_map and 1 not in stage._next_try
+
+
+def _pose(**pts):
+    return {"bbox": (100, 20, 180, 300), "kpts": {k: (x, y, 0.9) for k, (x, y) in pts.items()}}
+
+
+class PoseSource:
+    def __init__(self, poses):
+        self._last_poses = poses
+
+
+def test_head_region_is_a_square_around_the_head_points():
+    pose = _pose(nose=(140, 50), left_eye=(145, 45), right_eye=(135, 45),
+                 left_shoulder=(165, 90), right_shoulder=(115, 90))
+    x1, y1, x2, y2 = head_region(pose, (100, 20, 180, 300), (480, 640, 3))
+    assert x1 < 135 and x2 > 145 and y1 < 45 and y2 > 50       # holds every head point
+    assert abs((x2 - x1) - (y2 - y1)) <= 1                     # square
+    assert 50 <= x2 - x1 <= 90                                 # ~2.5 face widths, not the whole body
+
+
+def test_head_region_back_view_and_unknown():
+    back = _pose(left_ear=(130, 45), left_shoulder=(165, 90), right_shoulder=(115, 90))
+    assert head_region(back, (100, 20, 180, 300), (480, 640, 3)) == "away"
+    assert head_region(_pose(left_knee=(140, 200)), (100, 20, 180, 300), (480, 640, 3)) is None
+    assert head_region(None, (100, 20, 180, 300), (480, 640, 3)) is None
+
+
+def test_pose_head_crop_is_used_and_backs_are_skipped():
+    rec = FakeRecognizer([])
+    stage = RecognitionStage(rec, set())
+    stage.pose_source = PoseSource({1: _pose(nose=(140, 50), left_eye=(145, 45), right_eye=(135, 45))})
+    _run(stage, [Track(1)], 1)
+    h, w = rec.crops[0][:2]
+    assert h == w and h < 100                                  # head square, not the top 45 % (126 px)
+
+    rec2 = FakeRecognizer([])
+    stage2 = RecognitionStage(rec2, set())
+    stage2.pose_source = PoseSource({1: _pose(left_shoulder=(165, 90), right_shoulder=(115, 90))})
+    _run(stage2, [Track(1)], 2)
+    assert rec2.crops == []                                    # seen from behind: no face job
+
+
+def test_pose_head_can_be_turned_off():
+    rec = FakeRecognizer([])
+    stage = RecognitionStage(rec, set(), use_pose_head=False)
+    stage.pose_source = PoseSource({1: _pose(left_shoulder=(165, 90), right_shoulder=(115, 90))})
+    _run(stage, [Track(1)], 1)
+    assert rec.crops[0][0] == int(280 * 0.45)                  # old top-of-box crop

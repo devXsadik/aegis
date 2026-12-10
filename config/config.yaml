@@ -19,7 +19,9 @@ device: auto                       # auto | cpu | cuda:0 | mps
 
 # --- Model Paths ---
 model_dir: "models"
-human_model: "yolov8n.pt"         # Nano model for speed
+# Model files: config/models.yaml `path` wins over these two (utils/config/model_config.model_path);
+# they are only the fallback when an entry has no path. What runs: models/yolov8s.pt, models/weapon_yolo.pt.
+human_model: "yolov8s.pt"
 weapon_model: "weapon_yolo.pt"
 # Vehicles (car, motorcycle, bus, truck):
 #   fast     — the person model reports them in the same pass, next to no extra cost
@@ -169,6 +171,16 @@ association:
 
 # --- Recognition ---
 rerecognize_every: 30              # Re-run face recognition every N frames per track
+face_pose_head: true               # search faces in a crop around the pose's head points; skip people
+                                   # seen from behind. Small crops are enlarged for YuNet
+                                   # (FACE_YUNET_MIN_SIDE, default 160 px; 0 = off)
+# Live watchlist matcher: dlib (128-d, 2-vote, worker processes) | embedder (the FACE_EMBEDDER model:
+# sface | arcface | adaface; core/recognition/embed_matcher.py). Before switching run
+# scripts/reembed_faces.py (watchlist vectors for that model) and measure on your own clips.
+face_matcher: dlib
+face_embed_threshold: 0.5          # cosine similarity to name a face (backend "possible" is 0.38)
+face_embed_margin: 0.05            # ...and this far above the next person
+face_track_aggregate: false        # F1: match each track's best-quality faces pooled, not one read
 
 # --- Evidence & Alerts ---
 evidence_throttle_seconds: 10.0

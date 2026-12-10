@@ -40,6 +40,33 @@ def _shared(key, factory):
         return _SHARED[key]
 
 
+def _face_matcher(cfg, face_tolerance, watchlist_store):
+    """`face_matcher: dlib` (the 2-vote dlib matcher in worker processes) or `embedder` (the
+    SFace / ArcFace / AdaFace model chosen by FACE_EMBEDDER, core/recognition/embed_matcher.py,
+    optionally pooling each track's best faces: `face_track_aggregate`). One per process, shared
+    by every camera thread."""
+    kind = str(cfg.get("face_matcher", "dlib")).lower()
+    if kind == "embedder":
+        from core.recognition import embedder
+        from core.recognition.embed_matcher import EmbedMatcher
+        emb = embedder.get()
+        if emb.available():
+            aggregate = bool(cfg.get("face_track_aggregate", False))
+            threshold = float(cfg.get("face_embed_threshold", 0.5))
+            logger.info(f"Face matcher: {emb.name} (cosine >= {threshold}"
+                        + (", track aggregation" if aggregate else "") + ")")
+            return _shared(("face-embed", emb.name, threshold, aggregate), lambda: EmbedMatcher(
+                emb, watchlist_store.load_face_embeddings, threshold=threshold,
+                min_margin=float(cfg.get("face_embed_margin", 0.05)), aggregate=aggregate))
+        logger.warning(f"Face matcher: {emb.name} model not installed, using dlib")
+    return _shared(
+        ("face", face_tolerance),
+        lambda: FaceRecognizerDB(tolerance=face_tolerance, cache_ttl=30.0,
+                                 loader=watchlist_store.load_face_encodings,
+                                 out_of_process=os.getenv("FACE_OUT_OF_PROCESS", "true").lower() == "true"),
+    )
+
+
 def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
     """Build the surveillance pipeline from config + models.yaml.
 
@@ -133,12 +160,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
     human_tracker = HumanTracker(appearance, algorithm)
     vehicle_tracker = VehicleTracker(appearance, algorithm)
     logger.info(f"Tracker: {algorithm}" + ("" if algorithm == "bytetrack" else f" ({appearance})"))
-    face_recognizer = _shared(
-        ("face", face_tolerance),
-        lambda: FaceRecognizerDB(tolerance=face_tolerance, cache_ttl=30.0,
-                                 loader=watchlist_store.load_face_encodings,
-                                 out_of_process=os.getenv("FACE_OUT_OF_PROCESS", "true").lower() == "true"),
-    )
+    face_recognizer = _face_matcher(cfg, face_tolerance, watchlist_store)
     pose_cfg = cfg.get("pose", {})
     pose_analyzer = None
     if pose_cfg.get("enabled", True):
@@ -262,11 +284,13 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
         vehicle_tracker=vehicle_tracker,
         person_confirm_conf=float(cfg.get("person_confirm_conf", 0.6)),
     ))
-    pipeline.add_stage(RecognitionStage(
+    recognition_stage = RecognitionStage(
         face_recognizer=face_recognizer,
         criminal_names=criminal_names,
         rerecognize_every=cfg.get("rerecognize_every", 30),
-    ))
+        use_pose_head=bool(cfg.get("face_pose_head", True)),
+    )
+    pipeline.add_stage(recognition_stage)
     behavior_stage = BehaviorStage(
         pose_analyzer=pose_analyzer,
         anomaly_detector=anomaly_detector,
@@ -284,6 +308,7 @@ def build_pipeline(cfg, base_dir, camera_location=None, zones=None, lines=None):
     )
     pipeline.add_stage(behavior_stage)
     detection_stage.pose_source = behavior_stage       # wrists for the weapon model's hand crops
+    recognition_stage.pose_source = behavior_stage     # head crops for the face search
     pipeline.add_stage(AnalyticsStage())
     weapon_cfg = cfg.get("weapon") or {}
     pipeline.add_stage(OutputStage(

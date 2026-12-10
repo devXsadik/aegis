@@ -50,6 +50,24 @@ def kind_index(name: str):
     return kind_of(name)
 
 
+def file_hashes(folders) -> set:
+    """MD5 of every image in these folders (recursively): the same picture under another name."""
+    import hashlib
+    out = set()
+    for f in folders:
+        for img in Path(f).rglob("*"):
+            if img.is_file() and img.suffix.lower() in IMG_EXT:
+                out.add(hashlib.md5(img.read_bytes()).hexdigest())
+    return out
+
+
+def drop_seen(items, seen: set):
+    """Items whose image is not one the model trained on: (kept, dropped count)."""
+    import hashlib
+    kept = [it for it in items if hashlib.md5(Path(it[0]).read_bytes()).hexdigest() not in seen]
+    return kept, len(items) - len(kept)
+
+
 def load_split(data: Path, split: str = "test", subset: str = "all"):
     """[(image path, [(kind, x1, y1, x2, y2)])] of one split, labels mapped to the 3 kinds."""
     import cv2
@@ -180,16 +198,24 @@ def main(argv=None) -> dict:
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--person-model", default="yolov8s.pt")
     ap.add_argument("--json", default="", help="write the result here")
+    ap.add_argument("--exclude-train", nargs="*", default=[],
+                    help="image folders the model was trained on (e.g. datasets/weapons_all/images): test images "
+                         "found there, by content, are left out. A model scored on its own training images "
+                         "reports memory (the deployed weapon model: mAP50 0.85 on them, 0.02 without)")
     args = ap.parse_args(argv)
     if bool(args.model) == bool(args.zero_shot):
         raise SystemExit("give exactly one of --model or --zero-shot")
     items = load_split(Path(args.data), args.split, args.subset)
+    dropped = 0
+    if args.exclude_train:
+        items, dropped = drop_seen(items, file_hashes(args.exclude_train))
+        print(f"left out {dropped} test images the model trained on")
     if not items:
         raise SystemExit("no images to score")
     pred = Predictor(args.model, args.zero_shot, args.mode, args.tiles, args.imgsz, 0.001, args.device, args.person_model)
     res = run(pred, items, args.conf)
     res.update({"model": args.model or args.zero_shot, "mode": args.mode, "data": args.data, "split": args.split,
-                "subset": args.subset, "tiles": args.tiles if args.mode == "tiles" else None, "imgsz": args.imgsz or None})
+                "subset": args.subset, "left_out_seen": dropped, "tiles": args.tiles if args.mode == "tiles" else None, "imgsz": args.imgsz or None})
     if args.json:
         Path(args.json).parent.mkdir(parents=True, exist_ok=True)
         Path(args.json).write_text(json.dumps(res, indent=2))

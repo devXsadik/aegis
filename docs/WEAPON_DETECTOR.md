@@ -140,6 +140,27 @@ Install the best model: copy its `best.pt` to `models/weapon_yolo_v3.pt`, set `w
 CBAM weights; check once with `python -m training.eval_detector --model models/weapon_yolo_v3.pt
 --data datasets/exp/E3` on the laptop.
 
+## The deployed model, scored fairly (2026-12-10)
+
+`models/weapon_yolo.pt` is run `det-20261124-120822`: YOLOv8s fine-tuned 80 epochs on the 136 photos
+of `datasets/weapons_all`, 10 classes. That dataset's val set is its train set, so its mAP50 0.85 is
+memory. 13 of its training images are also in the test split of every other weapon dataset
+(`weapons`, `weapons_neg`, `weapons_v2`, `weapons_cctv`): any score on those splits is inflated too.
+With those 13 removed (scores in `runs/detector/20261124-120822/honest_eval/`, `training.eval_detector`,
+conf 0.4, whole frame):
+
+| Test set (leak-free) | Images | Weapons | Result |
+| --- | --- | --- | --- |
+| `weapons_cctv` test (synthetic CCTV-size composites + real photos) | 395 | 335 | mAP50 0.019, recall 1.8 % (6 of 335), precision 14 %; recall 0 below 64 px |
+| `weapons_neg` test | 89 | 0 | a box on 19 % of weapon-free images |
+| `weapons_v2` test | 67 | 0 | a box on 16 % of weapon-free images |
+
+After removing the leak, `weapons_neg` and `weapons_v2` have **no weapon in their test split**: both own
+sessions (`phone_ramda_1`, `phone_chapati_1`) went to train. There is no fair real-footage positive
+test today; record more sessions and put whole sessions in `training/configs/weapon_splits.yaml` as
+`test` before training v2 (`make train-weapon`), or its score cannot be trusted either. Score any model
+with `--exclude-train <its training image folders>`: test images it trained on (by content) are left out.
+
 ## Honest limits
 
 Staged props are not real crimes; the test set is small; synthetic data never counts in the score.

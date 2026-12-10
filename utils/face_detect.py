@@ -17,7 +17,22 @@ YUNET_MODEL = Path(os.getenv("FACE_YUNET_MODEL") or Path(__file__).resolve().par
 YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/"
              "face_detection_yunet_2023mar.onnx")
 YUNET_MIN_CONF = float(os.getenv("FACE_YUNET_MIN_CONF", "0.7"))
+# A far person's head crop is ~40-100 px; YuNet (strides 8-32) loses faces that fill most of such a
+# tiny input. Crops whose short side is below this are enlarged first (at most YUNET_MAX_SCALE times);
+# boxes come back in the crop's own pixels, so `min_face_px` still means real pixels. 0 = off.
+YUNET_MIN_SIDE = int(os.getenv("FACE_YUNET_MIN_SIDE", "160"))
+YUNET_MAX_SCALE = float(os.getenv("FACE_YUNET_MAX_SCALE", "4"))
 _yunet = None          # per-process detector; False = unavailable (missing model / old OpenCV)
+
+
+def enlarge_scale(h: int, w: int, min_side: int = None, max_scale: float = None) -> float:
+    """Factor (>= 1) that brings the short side of an h x w image up to `min_side`."""
+    min_side = YUNET_MIN_SIDE if min_side is None else min_side
+    max_scale = YUNET_MAX_SCALE if max_scale is None else max_scale
+    short = min(h, w)
+    if min_side <= 0 or short <= 0 or short >= min_side:
+        return 1.0
+    return min(max_scale, min_side / short)
 
 CNN_ENABLED = os.getenv("FACE_CNN_FALLBACK", "true").lower() == "true"
 CNN_MAX_DIM = int(os.getenv("FACE_CNN_MAX_DIM", "640"))
@@ -39,15 +54,35 @@ def yunet_boxes(rgb) -> Optional[List[Box]]:
     if not _yunet:
         return None
     import cv2
-    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-    h, w = bgr.shape[:2]
-    _yunet.setInputSize((w, h))
-    _, faces = _yunet.detect(bgr)
+    h, w = rgb.shape[:2]
     boxes = []
-    for f in (faces if faces is not None else []):
-        x, y, bw, bh = f[:4]
+    for f in yunet_rows(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)):
+        x, y, bw, bh = (float(v) for v in f[:4])
         boxes.append((max(0, int(y)), min(w, int(x + bw)), min(h, int(y + bh)), max(0, int(x))))
     return boxes
+
+
+def yunet_rows(bgr):
+    """YuNet rows [x, y, w, h, 5 landmarks (10), score] in `bgr`'s own pixels; small images are
+    enlarged first (enlarge_scale). Empty when YuNet is unavailable or finds nothing. Not thread-safe:
+    one detector per process."""
+    import numpy as np
+    if _yunet is None:
+        yunet_boxes(np.zeros((8, 8, 3), np.uint8))          # loads the detector
+    if not _yunet:
+        return np.zeros((0, 15), np.float32)
+    import cv2
+    h, w = bgr.shape[:2]
+    s = enlarge_scale(h, w)
+    img = cv2.resize(bgr, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_CUBIC) \
+        if s > 1.0 else bgr
+    _yunet.setInputSize((img.shape[1], img.shape[0]))
+    _, faces = _yunet.detect(img)
+    if faces is None or len(faces) == 0:
+        return np.zeros((0, 15), np.float32)
+    rows = np.array(faces, np.float32).copy()
+    rows[:, :14] /= s                                       # box and landmarks; score stays
+    return rows
 
 
 def cnn_faces(rgb, face_recognition, cnn_max_dim: int = CNN_MAX_DIM) -> List[Box]:
